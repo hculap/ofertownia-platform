@@ -1,0 +1,13 @@
+bin/
+obj/
+TestResults/
+coverage/
+node_modules/
+.next/
+.turbo/
+.env
+.env.local
+*.user
+.vs/
+.idea/
+__pycache__/

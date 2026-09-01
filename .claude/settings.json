@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Read(**/.env)", "Read(**/.env.local)",
+      "Bash(psql:*)", "Bash(docker exec:*)", "Bash(docker compose exec:*)",
+      "Bash(gh pr merge:*)"
+    ],
+    "ask": ["Bash(git push:*)"]
+  }
+}
