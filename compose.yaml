@@ -1,0 +1,59 @@
+# Ofertownia: cały system na jednym komputerze.
+#
+# Ustawienia (hasła, dzień D danych startowych, porty, obrazy) są w pliku .env obok tego pliku.
+# Plik .env tworzy ./ofertownia.sh setup na podstawie .env.example.
+#
+#   docker compose up -d             uruchomienie z gotowych obrazów
+#   docker compose ps                stan kontenerów
+#   docker compose logs -f offers    logi jednej usługi
+#
+# Porty są wystawione tylko na 127.0.0.1, czyli dostępne wyłącznie z tego komputera.
+# Mapa usług, zdarzeń i portów: docs/mapa-uslug.md.
+
+name: ofertownia
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      OFFERS_DB_PASSWORD: ${OFFERS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      APPLICATIONS_DB_PASSWORD: ${APPLICATIONS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      CANDIDATES_DB_PASSWORD: ${CANDIDATES_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    healthcheck:
+      # Sprawdzenie przez TCP: w czasie zakładania baz (postgres/init) Postgres nasłuchuje tylko
+      # na lokalnym gnieździe, więc kontener jest zdrowy dopiero, gdy bazy usług już istnieją.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres", "-d", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:4-management-alpine}
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-ofertownia}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+    ports:
+      - "127.0.0.1:${RABBITMQ_CONSOLE_HOST_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  mailpit:
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.34.1}
+    ports:
+      - "127.0.0.1:${MAILPIT_HOST_PORT:-8025}:8025"
+
+volumes:
+  postgres-data: {}
