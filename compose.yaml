@@ -12,7 +12,98 @@
 
 name: ofertownia
 
+x-dotnet-healthcheck: &dotnet-healthcheck
+  test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+  interval: 5s
+  timeout: 3s
+  retries: 30
+  start_period: 20s
+
 services:
+  offers:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-offers:${OFERTOWNIA_TAG:-w1}
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__Database: Host=postgres;Port=5432;Database=offers;Username=offers;Password=${OFFERS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: ${RABBITMQ_USER:-ofertownia}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      Seed__Enabled: "true"
+      Seed__DataDay: ${OFERTOWNIA_DATA_DAY:?uzupełnij plik .env (./ofertownia.sh setup)}
+    ports:
+      - "127.0.0.1:${OFFERS_HOST_PORT:-5101}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+
+  applications:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-applications:${OFERTOWNIA_TAG:-w1}
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__Database: Host=postgres;Port=5432;Database=applications;Username=applications;Password=${APPLICATIONS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: ${RABBITMQ_USER:-ofertownia}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      Services__Offers: http://offers:8080
+      Services__Candidates: http://candidates:8080
+      Seed__Enabled: "true"
+      Seed__DataDay: ${OFERTOWNIA_DATA_DAY:?uzupełnij plik .env (./ofertownia.sh setup)}
+    ports:
+      - "127.0.0.1:${APPLICATIONS_HOST_PORT:-5102}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+
+  candidates:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-candidates:${OFERTOWNIA_TAG:-w1}
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__Database: Host=postgres;Port=5432;Database=candidates;Username=candidates;Password=${CANDIDATES_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: ${RABBITMQ_USER:-ofertownia}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      Seed__Enabled: "true"
+      Seed__DataDay: ${OFERTOWNIA_DATA_DAY:?uzupełnij plik .env (./ofertownia.sh setup)}
+    ports:
+      - "127.0.0.1:${CANDIDATES_HOST_PORT:-5103}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck: *dotnet-healthcheck
+
+  notifications:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-notifications:${OFERTOWNIA_TAG:-w1}
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__Database: Host=postgres;Port=5432;Database=notifications;Username=notifications;Password=${NOTIFICATIONS_DB_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: ${RABBITMQ_USER:-ofertownia}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:?uzupełnij plik .env (./ofertownia.sh setup)}
+      Services__Offers: http://offers:8080
+      Services__Candidates: http://candidates:8080
+      Smtp__Host: mailpit
+      Smtp__Port: "1025"
+      Seed__Enabled: "true"
+      Seed__DataDay: ${OFERTOWNIA_DATA_DAY:?uzupełnij plik .env (./ofertownia.sh setup)}
+    ports:
+      - "127.0.0.1:${NOTIFICATIONS_HOST_PORT:-5104}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    healthcheck: *dotnet-healthcheck
+
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
