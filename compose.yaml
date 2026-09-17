@@ -19,6 +19,14 @@ x-dotnet-healthcheck: &dotnet-healthcheck
   retries: 30
   start_period: 20s
 
+x-web-depends-on: &web-depends-on
+  offers:
+    condition: service_healthy
+  applications:
+    condition: service_healthy
+  candidates:
+    condition: service_healthy
+
 services:
   offers:
     image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-offers:${OFERTOWNIA_TAG:-w1}
@@ -103,6 +111,42 @@ services:
       mailpit:
         condition: service_started
     healthcheck: *dotnet-healthcheck
+
+  candidate-web:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-candidate-web:${OFERTOWNIA_TAG:-w1}
+    environment:
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      OFFERS_API_URL: http://offers:8080
+      APPLICATIONS_API_URL: http://applications:8080
+      CANDIDATES_API_URL: http://candidates:8080
+    ports:
+      - "127.0.0.1:${CANDIDATE_WEB_HOST_PORT:-3000}:3000"
+    depends_on: *web-depends-on
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+  employer-web:
+    image: ${OFERTOWNIA_REGISTRY:-ghcr.io/hculap}/ofertownia-employer-web:${OFERTOWNIA_TAG:-w1}
+    environment:
+      PORT: "3001"
+      HOSTNAME: "0.0.0.0"
+      OFFERS_API_URL: http://offers:8080
+      APPLICATIONS_API_URL: http://applications:8080
+      CANDIDATES_API_URL: http://candidates:8080
+    ports:
+      - "127.0.0.1:${EMPLOYER_WEB_HOST_PORT:-3001}:3001"
+    depends_on: *web-depends-on
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
 
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:17-alpine}
