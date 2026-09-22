@@ -1,0 +1,40 @@
+# Budowanie wszystkich obrazów z kodu w sąsiednich katalogach (../ofertownia-<usługa>),
+# bez pobierania obrazów z rejestru.
+#
+#   docker compose -f compose.yaml -f compose.local.yaml build
+#   docker compose -f compose.yaml -f compose.local.yaml up -d
+#
+# Obrazy dostają lokalne nazwy ofertownia-<usługa>:local i nie mieszają się z obrazami z rejestru.
+
+services:
+  offers:
+    image: ofertownia-offers:local
+    build:
+      context: ../ofertownia-offers
+
+  applications:
+    image: ofertownia-applications:local
+    build:
+      context: ../ofertownia-applications
+
+  candidates:
+    image: ofertownia-candidates:local
+    build:
+      context: ../ofertownia-candidates
+
+  notifications:
+    image: ofertownia-notifications:local
+    build:
+      context: ../ofertownia-notifications
+
+  candidate-web:
+    image: ofertownia-candidate-web:local
+    build:
+      context: ../ofertownia-web
+      dockerfile: apps/candidate/Dockerfile
+
+  employer-web:
+    image: ofertownia-employer-web:local
+    build:
+      context: ../ofertownia-web
+      dockerfile: apps/employer/Dockerfile
