@@ -1,0 +1,131 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Zgłoszenie"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Wsparcie dostało od kandydatów kilka zgłoszeń: po edycji profilu „Zapisz” kończy się błędem, jeśli numer telefonu ma spacje, np. „+48 600 100 200”. Bez spacji zapis działa. Numery ze spacjami są w bazie od dawna, więc część osób nie zapisze profilu nawet wtedy, gdy telefonu nie zmienia."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Jak odtworzyć"
+        }
+      ]
+    },
+    {
+      "type": "orderedList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "W aplikacji kandydata przełącz użytkownika demo na kandydata z numerem telefonu ze spacjami."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Profil → zmień dowolne pole → Zapisz."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Komunikat „Nieprawidłowy numer telefonu”."
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "attrs": {
+        "order": 1
+      }
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Oczekiwane"
+        }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        {
+          "type": "text",
+          "text": "Numer ze spacjami, myślnikami albo bez nich zapisuje się poprawnie. Postać zapisu w bazie do ustalenia."
+        }
+      ]
+    },
+    {
+      "type": "heading",
+      "attrs": {
+        "level": 3
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Fragment logu od wsparcia"
+        }
+      ]
+    },
+    {
+      "type": "codeBlock",
+      "content": [
+        {
+          "type": "text",
+          "text": "2026-12-04T09:12:41.118Z INFO  ProfileEndpoints  PUT /candidate/profile started\n2026-12-04T09:12:41.164Z WARN  ProfileValidator  Validation failed: field=phone rule=PhoneFormat\n2026-12-04T09:12:41.165Z INFO  ProfileEndpoints  PUT /candidate/profile finished status=400 elapsed=47ms"
+        }
+      ]
+    }
+  ]
+}
