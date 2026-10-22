@@ -507,6 +507,250 @@ cmd_setup() {
   say "Następny krok: ./ofertownia.sh check"
 }
 
+# ---------------------------------------------------------------- check
+
+CHECK_FAILURES=0
+ok() { say "  ✔ $*"; }
+bad() {
+  say "  ✘ $*"
+  CHECK_FAILURES=$((CHECK_FAILURES + 1))
+}
+
+check_repo() {
+  local name="$1" login="$2" full dir problems="" private url push visibility current
+  full="ofertownia-$name"
+  dir="$(repo_dir "$name")"
+  if [ ! -d "$dir/.git" ]; then
+    bad "$full: nie ma klonu w $(display_path "$dir")"
+    return 0
+  fi
+  private="$(private_url "$name" "$login")"
+  url="$(git -C "$dir" remote get-url origin 2>/dev/null || true)"
+  same_url "$url" "$private" ||
+    problems="${problems}origin wskazuje na ${url:-(brak)}, powinien na $private"$'\n'
+  url="$(git -C "$dir" remote get-url upstream 2>/dev/null || true)"
+  same_url "$url" "$(upstream_url "$name")" ||
+    problems="${problems}upstream wskazuje na ${url:-(brak)}, powinien na $(upstream_url "$name")"$'\n'
+  push="$(git -C "$dir" remote get-url --push upstream 2>/dev/null || true)"
+  [ "$push" = "no-push" ] ||
+    problems="${problems}upstream ma adres wysyłania ${push:-(brak)}, powinien no-push"$'\n'
+  visibility="$(gh repo view "$login/$full" --json isPrivate --jq .isPrivate 2>/dev/null || true)"
+  [ "$visibility" = "true" ] ||
+    problems="${problems}$login/$full na GitHubie nie istnieje albo nie jest prywatne"$'\n'
+  current="$(cd "$dir" && gh repo set-default --view 2>/dev/null || true)"
+  [ "$(lower "$current")" = "$(lower "$login/$full")" ] ||
+    problems="${problems}gh repo set-default: ${current:-(brak)}, powinno być $login/$full"$'\n'
+  if [ -z "$problems" ]; then
+    ok "$full"
+  else
+    bad "$full"
+    printf '%s' "$problems" | sed 's/^/      /'
+  fi
+}
+
+check_url() {
+  if curl -fsS -o /dev/null --max-time 5 "$2" 2>/dev/null; then
+    ok "$1 ($2)"
+  else
+    bad "$1 nie odpowiada ($2)"
+  fi
+}
+
+PY_LIST_PLUGINS='
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+plugins = data.get("plugins") if isinstance(data, dict) else None
+if not isinstance(plugins, dict):
+    sys.exit(1)
+for name in sorted(plugins):
+    entries = plugins[name]
+    if isinstance(entries, dict):
+        entries = [entries]
+    versions = sorted({str(e.get("version") or "?") for e in entries if isinstance(e, dict)}) or ["?"]
+    print(name + " " + ", ".join(versions))
+'
+
+list_claude_plugins() {
+  local file="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" out
+  if [ -f "$file" ] && out="$(python3 -c "$PY_LIST_PLUGINS" "$file" 2>/dev/null)"; then
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out" | sed 's/^/  • /'
+    else
+      say "  (brak zainstalowanych wtyczek)"
+    fi
+  elif command -v claude >/dev/null 2>&1 && out="$(claude plugin list 2>/dev/null)"; then
+    printf '%s\n' "$out" | sed 's/^/  /'
+  else
+    say "  nie udało się odczytać"
+  fi
+}
+
+check_w2() {
+  [ $# -eq 1 ] || die "Użycie: ./ofertownia.sh check --w2 <repozytorium> ($PAIR_REPOS)"
+  local name login tmp clone url start end result=0
+  name="$(repo_name_from_arg "$1" "$PAIR_REPOS")" || die "Nieznane repozytorium: $1 (dozwolone: $PAIR_REPOS)"
+  if [ "$name" = "web" ]; then
+    require_tool pnpm "https://pnpm.io/installation"
+  else
+    require_tool dotnet "https://dotnet.microsoft.com/download"
+  fi
+  login="$(gh_login)"
+  url="$(private_url "$name" "$login")"
+  tmp="$(mktemp -d)"
+  remove_on_exit "$tmp"
+  clone="$tmp/ofertownia-$name"
+  say "Klonuję main z $url do katalogu tymczasowego..."
+  git clone -q --depth 1 --branch main "$url" "$clone" || die "Nie udało się sklonować $url."
+  start="$(date +%s)"
+  if [ "$name" = "web" ]; then
+    (cd "$clone" && pnpm install && pnpm test) || result=$?
+  else
+    (cd "$clone" && dotnet test --filter Category=Smoke) || result=$?
+  fi
+  end="$(date +%s)"
+  rm -rf "$tmp"
+  say "Czas: $((end - start)) s"
+  if [ "$result" -ne 0 ]; then
+    say "✘ Wynik: testy nie przeszły (kod $result)"
+    exit 1
+  fi
+  say "✔ Wynik: testy przeszły"
+}
+
+cmd_check() {
+  if [ "${1:-}" = "--w2" ]; then
+    shift
+    check_w2 "$@"
+    return 0
+  fi
+  [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh check [--w2 <repozytorium>]"
+  local login name day output
+  login="$(gh_login)"
+
+  say "Repozytoria (konto GitHub: $login)"
+  for name in $REPOS; do
+    check_repo "$name" "$login"
+  done
+
+  say "Usługi"
+  check_url "offers" "http://localhost:$(port_of OFFERS_HOST_PORT 5101)/health"
+  check_url "applications" "http://localhost:$(port_of APPLICATIONS_HOST_PORT 5102)/health"
+  check_url "candidates" "http://localhost:$(port_of CANDIDATES_HOST_PORT 5103)/health"
+  check_url "notifications" "http://localhost:$(port_of NOTIFICATIONS_HOST_PORT 5104)/health"
+  check_url "aplikacja kandydata" "http://localhost:$(port_of CANDIDATE_WEB_HOST_PORT 3000)/api/health"
+  check_url "panel pracodawcy" "http://localhost:$(port_of EMPLOYER_WEB_HOST_PORT 3001)/api/health"
+  check_url "Mailpit" "http://localhost:$(port_of MAILPIT_HOST_PORT 8025)/"
+
+  say "Jira"
+  if [ -n "${ATLASSIAN_SITE:-}" ] && [ -n "${ATLASSIAN_EMAIL:-}" ] && [ -n "${ATLASSIAN_API_TOKEN:-}" ]; then
+    if output="$(python3 "$SCRIPT_DIR/scripts/jira_seed.py" --check 2>&1)"; then
+      ok "zadania OFT-1 … OFT-11 istnieją"
+    else
+      bad "Jira: brakuje zadań albo nie udało się połączyć"
+      printf '%s\n' "$output" | sed 's/^/      /'
+    fi
+  else
+    say "  – pominięto: ustaw ATLASSIAN_SITE, ATLASSIAN_EMAIL i ATLASSIAN_API_TOKEN, żeby sprawdzić zadania w Jirze"
+  fi
+
+  say "Wtyczki Claude Code"
+  list_claude_plugins
+
+  say "Dane startowe"
+  day="$(env_get OFERTOWNIA_DATA_DAY "$PLATFORM_DIR/.env")"
+  if [ -z "$day" ]; then
+    bad "brak OFERTOWNIA_DATA_DAY w $(display_path "$PLATFORM_DIR")/.env (./ofertownia.sh setup)"
+  elif [[ "$day" < "$DATA_DAY_MINIMUM" ]]; then
+    say "  ⚠ Dzień D: $day. Dane startowe są za stare: ./ofertownia.sh reset-dane"
+  else
+    ok "dzień D: $day"
+  fi
+
+  say ""
+  if [ "$CHECK_FAILURES" -gt 0 ]; then
+    say "Do poprawy: $CHECK_FAILURES (oznaczone ✘)."
+    exit 1
+  fi
+  say "Wszystko gotowe."
+}
+
+# ---------------------------------------------------------------- para
+
+PY_FIND_INVITATION='
+import json, sys
+wanted = sys.argv[1].lower()
+for invitation in json.load(sys.stdin):
+    repository = invitation.get("repository") or {}
+    if str(repository.get("full_name", "")).lower() == wanted:
+        print(invitation["id"])
+        break
+'
+
+cmd_para() {
+  [ $# -eq 2 ] || die "Użycie: ./ofertownia.sh para <login partnera> <repozytorium> ($PAIR_REPOS)"
+  local partner="$1" name me full invitations invitation_id
+  name="$(repo_name_from_arg "$2" "$PAIR_REPOS")" || die "Nieznane repozytorium: $2 (dozwolone: $PAIR_REPOS)"
+  case "$partner" in
+    '' | *[!A-Za-z0-9-]*) die "Nieprawidłowy login GitHub: $partner" ;;
+  esac
+  me="$(gh_login)"
+  [ "$(lower "$partner")" != "$(lower "$me")" ] || die "Podaj login partnera, nie swój."
+  full="ofertownia-$name"
+
+  gh api -X PUT "repos/$me/$full/collaborators/$partner" -f permission=push >/dev/null
+  say "✔ Zaproszono $partner do $me/$full (prawo zapisu)."
+
+  invitations="$(gh api 'user/repository_invitations?per_page=100')" ||
+    die "Nie udało się pobrać Twoich zaproszeń z GitHuba."
+  invitation_id="$(printf '%s' "$invitations" | python3 -c "$PY_FIND_INVITATION" "$partner/$full")"
+  if [ -z "$invitation_id" ]; then
+    # shellcheck disable=SC1111  # polski cudzysłów w komunikacie
+    say "Partner jeszcze nie zaprosił Ciebie. Uruchom tę komendę jeszcze raz, gdy wykona u siebie „para”."
+    return 0
+  fi
+  gh api -X PATCH "user/repository_invitations/$invitation_id" >/dev/null
+  say "✔ Przyjęto zaproszenie do $partner/$full."
+}
+
+# ---------------------------------------------------------------- aktualizuj
+
+cmd_aktualizuj() {
+  [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh aktualizuj"
+  local name dir problems=0
+  for name in $REPOS; do
+    dir="$(repo_dir "$name")"
+    if [ ! -d "$dir/.git" ]; then
+      say "ofertownia-$name: nie ma klonu w $(display_path "$dir"), pomijam"
+      problems=$((problems + 1))
+      continue
+    fi
+    if ! git -C "$dir" fetch -q upstream || ! git -C "$dir" fetch -q origin; then
+      say "ofertownia-$name: nie udało się pobrać zmian"
+      problems=$((problems + 1))
+      continue
+    fi
+    if ! git -C "$dir" rev-parse -q --verify refs/remotes/upstream/main >/dev/null; then
+      say "ofertownia-$name: w upstream nie ma gałęzi main"
+      problems=$((problems + 1))
+    elif git -C "$dir" rev-parse -q --verify refs/remotes/origin/main >/dev/null &&
+      [ "$(git -C "$dir" rev-parse refs/remotes/origin/main)" = "$(git -C "$dir" rev-parse refs/remotes/upstream/main)" ]; then
+      say "ofertownia-$name: bez zmian"
+    elif ! git -C "$dir" rev-parse -q --verify refs/remotes/origin/main >/dev/null ||
+      git -C "$dir" merge-base --is-ancestor refs/remotes/origin/main refs/remotes/upstream/main; then
+      if git -C "$dir" push -q origin refs/remotes/upstream/main:refs/heads/main; then
+        say "ofertownia-$name: zaktualizowano"
+      else
+        say "ofertownia-$name: nie udało się wysłać zmian do origin"
+        problems=$((problems + 1))
+      fi
+    else
+      say "ofertownia-$name: nie da się przewinąć — zgłoś to prowadzącemu"
+      problems=$((problems + 1))
+    fi
+  done
+  [ "$problems" -eq 0 ] || exit 1
+}
+
 # ---------------------------------------------------------------- pomoc
 
 usage() {
@@ -521,6 +765,13 @@ Komendy:
   setup [--bez-jiry] [--bez-dockera]
       Przygotowuje wszystko: prywatne kopie repozytoriów na GitHubie, klony w $home,
       pliki .env, kontenery i zadania w Jirze. Można uruchamiać wielokrotnie.
+  check [--w2 <repozytorium>]
+      Sprawdza repozytoria, usługi, Jirę, wtyczki Claude Code i datę danych startowych.
+      Z --w2 klonuje main Twojej kopii do katalogu tymczasowego i uruchamia szybkie testy.
+  para <login partnera> <repozytorium>
+      Zaprasza partnera do Twojej kopii repozytorium i przyjmuje jego zaproszenie.
+  aktualizuj
+      Przenosi nowe zmiany z repozytoriów źródłowych do Twoich kopii na GitHubie.
   help
       Ta pomoc.
 EOF
@@ -531,6 +782,9 @@ main() {
   if [ $# -gt 0 ]; then shift; fi
   case "$command" in
     setup) cmd_setup "$@" ;;
+    check) cmd_check "$@" ;;
+    para) cmd_para "$@" ;;
+    aktualizuj) cmd_aktualizuj "$@" ;;
     help | -h | --help) usage ;;
     *)
       printf 'Nieznana komenda: %s\n\n' "$command" >&2
