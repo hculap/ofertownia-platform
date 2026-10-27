@@ -712,6 +712,60 @@ cmd_para() {
   say "✔ Przyjęto zaproszenie do $partner/$full."
 }
 
+# ---------------------------------------------------------------- rebuild, reset-dane
+
+build_source_dir() {
+  case "$1" in
+    candidate-web | employer-web) repo_dir web ;;
+    *) repo_dir "$1" ;;
+  esac
+}
+
+cmd_rebuild() {
+  [ $# -eq 1 ] || die "Użycie: ./ofertownia.sh rebuild <usługa> ($BUILDABLE_SERVICES)"
+  local svc="$1" source
+  in_list "$svc" "$BUILDABLE_SERVICES" || die "Nieznana usługa: $svc (dozwolone: $BUILDABLE_SERVICES)"
+  require_platform
+  source="$(build_source_dir "$svc")"
+  [ -d "$source" ] || die "Nie ma katalogu $(display_path "$source")."
+  in_list postgres "$(compose ps --services --status running | tr '\n' ' ')" ||
+    die "Kontenery nie działają. Uruchom je: cd $(display_path "$PLATFORM_DIR") && docker compose up -d"
+
+  say "Buduję $svc z $(display_path "$source")..."
+  compose -f compose.yaml -f compose.build.yaml build "$svc"
+  compose -f compose.yaml -f compose.build.yaml up -d --no-deps "$svc"
+  wait_healthy "$svc" || exit 1
+  say "Gotowe: $svc działa z Twojego kodu."
+}
+
+PY_POSTGRES_VOLUME='
+import json, sys
+print(json.load(sys.stdin)["volumes"]["postgres-data"]["name"])
+'
+
+cmd_reset_dane() {
+  [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh reset-dane"
+  local volume
+  require_platform
+  if ! confirm "To usunie wszystkie zmiany w danych aplikacji. Kontynuować? [t/N]"; then
+    say "Przerwano, nic nie zostało zmienione."
+    exit 1
+  fi
+  volume="$(compose config --format json | python3 -c "$PY_POSTGRES_VOLUME")"
+  compose down
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    docker volume rm "$volume" >/dev/null
+    say "✔ Usunięto wolumen bazy: $volume"
+  else
+    say "– Wolumenu $volume nie było."
+  fi
+  env_set OFERTOWNIA_DATA_DAY "$(today)" "$PLATFORM_DIR/.env"
+  say "✔ Dzień D danych startowych: $(today)"
+  compose up -d
+  wait_healthy || exit 1
+  print_urls
+}
+
 # ---------------------------------------------------------------- aktualizuj
 
 cmd_aktualizuj() {
@@ -770,6 +824,11 @@ Komendy:
       Z --w2 klonuje main Twojej kopii do katalogu tymczasowego i uruchamia szybkie testy.
   para <login partnera> <repozytorium>
       Zaprasza partnera do Twojej kopii repozytorium i przyjmuje jego zaproszenie.
+  rebuild <usługa>
+      Buduje obraz usługi z Twojego kodu i uruchamia go ponownie
+      ($BUILDABLE_SERVICES).
+  reset-dane
+      Usuwa dane aplikacji i ładuje dane startowe od nowa, z dniem D ustawionym na dziś.
   aktualizuj
       Przenosi nowe zmiany z repozytoriów źródłowych do Twoich kopii na GitHubie.
   help
@@ -784,6 +843,8 @@ main() {
     setup) cmd_setup "$@" ;;
     check) cmd_check "$@" ;;
     para) cmd_para "$@" ;;
+    rebuild) cmd_rebuild "$@" ;;
+    reset-dane) cmd_reset_dane "$@" ;;
     aktualizuj) cmd_aktualizuj "$@" ;;
     help | -h | --help) usage ;;
     *)

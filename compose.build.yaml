@@ -1,0 +1,34 @@
+# Budowanie jednej usługi z Twojego katalogu roboczego. Używa go ./ofertownia.sh rebuild <usługa>:
+#
+#   docker compose -f compose.yaml -f compose.build.yaml build offers
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --no-deps offers
+#
+# Obraz dostaje tę samą nazwę co w compose.yaml, więc przebudowana usługa działa dalej także po
+# ./ofertownia.sh reset-dane. Powrót do obrazów z rejestru: docker compose pull, potem docker compose up -d.
+
+services:
+  offers:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-offers
+
+  applications:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-applications
+
+  candidates:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-candidates
+
+  notifications:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-notifications
+
+  candidate-web:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-web
+      dockerfile: apps/candidate/Dockerfile
+
+  employer-web:
+    build:
+      context: ${OFERTOWNIA_HOME:-~/ofertownia}/ofertownia-web
+      dockerfile: apps/employer/Dockerfile
