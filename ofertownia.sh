@@ -805,6 +805,208 @@ cmd_aktualizuj() {
   [ "$problems" -eq 0 ] || exit 1
 }
 
+# ---------------------------------------------------------------- fixtures
+
+# klucz:repozytorium:gałąź
+FIXTURES="OFT-7:offers:OFT-7/plan OFT-8:applications:OFT-8/bulk-stage-change OFT-10:applications:OFT-10/application-notes"
+
+clone_repo_for_key() {
+  case "$1" in
+    OFT-7) printf 'ofertownia-offers\n' ;;
+    OFT-8 | OFT-10) printf 'ofertownia-applications\n' ;;
+    OFT-9) printf 'ofertownia-candidates\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
+create_fixture() {
+  local key="$1" repo="$2" branch="$3" dest url tmp rc=0
+  dest="$OFERTOWNIA_HOME/klony/$key/$repo"
+  if [ -e "$dest" ]; then
+    say "$key: $(display_path "$dest") już istnieje (pomijam)"
+    return 0
+  fi
+  url="$OFERTOWNIA_UPSTREAM/$repo.git"
+  git ls-remote --exit-code --heads "$url" "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    say "$key: jeszcze niedostępne"
+    return 0
+  elif [ "$rc" -ne 0 ]; then
+    warn "$key: nie udało się połączyć z $url"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$dest")"
+  tmp="$dest.tworzenie.$$"
+  remove_on_exit "$tmp"
+  git clone -q --no-tags --single-branch --branch main "$url" "$tmp"
+  git -C "$tmp" fetch -q origin "refs/heads/$branch:refs/heads/$branch"
+  git -C "$tmp" checkout -q "$branch" --
+  git -C "$tmp" remote remove origin
+  printf 'key=%s\nrepo=%s\ncommit=%s\n' "$key" "$repo" "$(git -C "$tmp" rev-parse HEAD)" \
+    >"$tmp/.git/$CLONE_INFO_FILE"
+  mv "$tmp" "$dest"
+  say "$key: $(display_path "$dest") — commit $(git -C "$dest" rev-parse --short HEAD)"
+}
+
+cmd_fixtures() {
+  if [ "${1:-}" = "reset" ]; then
+    shift
+    fixtures_reset "$@"
+    return 0
+  fi
+  [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh fixtures [reset]"
+  local entry key rest
+  for entry in $FIXTURES; do
+    key="${entry%%:*}"
+    rest="${entry#*:}"
+    create_fixture "$key" "ofertownia-${rest%%:*}" "${rest#*:}"
+  done
+}
+
+refuse() {
+  printf '%s\n' "$1" >&2
+  printf 'Komenda odmówiła? Jesteś w złym katalogu: cd %s/klony/OFT-N/<repozytorium>\n' \
+    "$(display_path "$OFERTOWNIA_HOME")" >&2
+  exit 1
+}
+
+clone_info_value() {
+  awk -v key="$1" 'index($0, key "=") == 1 && !found { print substr($0, length(key) + 2); found = 1 }' "$2"
+}
+
+# Kopiuje ścieżki (rozdzielone znakiem NUL, względne) z bieżącego katalogu do $1. Wypisuje ich liczbę.
+copy_paths_to() {
+  local dest="$1" path count=0
+  while IFS= read -r -d '' path; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      mkdir -p "$dest/$(dirname "$path")"
+      cp -pRP "$path" "$dest/$path"
+      count=$((count + 1))
+    fi
+  done
+  printf '%s\n' "$count"
+}
+
+fixtures_reset() {
+  [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh fixtures reset (w katalogu klonu)"
+  local here home rel key repo expected top info info_key info_repo info_commit remotes origin_url \
+    push_url login private changes stamp results n copied target env_content had_env=0
+  local sha_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
+
+  # 1. Trzy sprawdzenia. Każde kończy komendę, zanim cokolwiek się zmieni.
+  here="$(pwd -P)"
+  home="$(cd "$OFERTOWNIA_HOME" 2>/dev/null && pwd -P)" ||
+    refuse "Nie ma katalogu $(display_path "$OFERTOWNIA_HOME")."
+  case "$here" in
+    "$home"/klony/*/*) ;;
+    *) refuse "Ten katalog ($here) nie jest klonem w $(display_path "$OFERTOWNIA_HOME")/klony/." ;;
+  esac
+  rel="${here#"$home"/klony/}"
+  key="${rel%%/*}"
+  repo="${rel#*/}"
+  case "$repo" in
+    */*) refuse "To podkatalog klonu, a nie jego główny katalog ($here)." ;;
+  esac
+  expected="$(clone_repo_for_key "$key")"
+  [ -n "$expected" ] || refuse "$key nie ma klonu do przywracania (dozwolone: OFT-7, OFT-8, OFT-9, OFT-10)."
+  [ "$repo" = "$expected" ] || refuse "Klon $key to $expected, a ten katalog to $repo."
+  [ -d "$here/.git" ] || refuse "W tym katalogu nie ma repozytorium git (.git)."
+  top="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -z "$top" ] || [ "$(cd "$top" && pwd -P)" != "$here" ]; then
+    refuse "Ten katalog nie jest głównym katalogiem repozytorium git."
+  fi
+
+  info="$here/.git/$CLONE_INFO_FILE"
+  [ -f "$info" ] ||
+    refuse "Brak pliku .git/$CLONE_INFO_FILE: ten katalog nie powstał przez ./ofertownia.sh fixtures ani jira-w3."
+  info_key="$(clone_info_value key "$info")"
+  info_repo="$(clone_info_value repo "$info")"
+  info_commit="$(clone_info_value commit "$info")"
+  [ "$info_key" = "$key" ] && [ "$info_repo" = "$repo" ] ||
+    refuse "Plik .git/$CLONE_INFO_FILE opisuje ${info_key:-?}/${info_repo:-?}, a ten katalog to $key/$repo."
+  if [ "$key" != "OFT-9" ]; then
+    [[ "$info_commit" =~ $sha_re ]] ||
+      refuse "Plik .git/$CLONE_INFO_FILE nie ma poprawnego wpisu commit=."
+    git -C "$here" cat-file -e "$info_commit^{commit}" 2>/dev/null ||
+      refuse "Commitu $info_commit z pliku .git/$CLONE_INFO_FILE nie ma w tym repozytorium."
+  fi
+
+  remotes="$(git -C "$here" remote)"
+  if [ "$key" = "OFT-9" ]; then
+    [ "$remotes" = "origin" ] ||
+      refuse "Klon OFT-9 musi mieć dokładnie jeden remote, origin (ma: $(printf '%s' "${remotes:-brak}" | tr '\n' ' '))."
+    login="$(gh_login)"
+    private="$(private_url candidates "$login")"
+    origin_url="$(git -C "$here" remote get-url origin)"
+    push_url="$(git -C "$here" remote get-url --push origin)"
+    if ! same_url "$origin_url" "$private" || ! same_url "$push_url" "$private"; then
+      refuse "origin wskazuje na $origin_url, a powinien na Twoją kopię $private."
+    fi
+  else
+    [ -z "$remotes" ] ||
+      refuse "Klon $key nie może mieć zdalnych repozytoriów (ma: $(printf '%s' "$remotes" | tr '\n' ' '))."
+  fi
+
+  # 2. OFT-9: ustawienia w .claude/ muszą być zatwierdzone, bo przywracanie je usunie.
+  if [ "$key" = "OFT-9" ]; then
+    changes="$(git -C "$here" status --porcelain --untracked-files=all -- .claude)"
+    if [ -n "$changes" ]; then
+      {
+        say "W katalogu .claude/ są niezatwierdzone zmiany:"
+        printf '%s\n' "$changes" | sed 's/^/  /'
+        say "Najpierw zatwierdź ustawienia (git add .claude && git commit), potem uruchom komendę ponownie."
+        say "Nic nie zostało zmienione."
+      } >&2
+      exit 1
+    fi
+  fi
+
+  # 3. Wynik pracy zapisany poza klonem.
+  stamp="$(date +%Y-%m-%d_%H-%M-%S)"
+  results="$OFERTOWNIA_HOME/wyniki/$key/$stamp"
+  n=2
+  while [ -e "$results" ]; do
+    results="$OFERTOWNIA_HOME/wyniki/$key/${stamp}_$n"
+    n=$((n + 1))
+  done
+  mkdir -p "$results/pliki"
+  git -C "$here" diff HEAD --binary >"$results/zmiany.patch"
+  if [ "$key" != "OFT-9" ] && [ "$(git -C "$here" rev-parse HEAD)" != "$info_commit" ]; then
+    git -C "$here" diff "$info_commit" HEAD --binary >"$results/commity.patch"
+    say "W klonie są nowe commity: ich zmiany zapisano w commity.patch."
+  fi
+  copied="$(cd "$here" && {
+    git diff HEAD --name-only -z
+    git ls-files --others --exclude-standard -z
+  } | copy_paths_to "$results/pliki")"
+  say "Wynik zapisany w $(display_path "$results") (zmiany.patch, plików w pliki/: $copied)."
+
+  # 4. Powrót do stanu początkowego.
+  if [ "$key" = "OFT-9" ]; then
+    target="HEAD"
+    if [ -f "$here/.env" ]; then
+      had_env=1
+      env_content="$(
+        cat "$here/.env"
+        printf x
+      )"
+      env_content="${env_content%x}"
+    fi
+  else
+    target="$info_commit"
+  fi
+  git -C "$here" reset -q --hard "$target"
+  git -C "$here" clean -q -fdx
+  if [ "$had_env" -eq 1 ]; then
+    (
+      umask 077
+      printf '%s' "$env_content" >"$here/.env"
+    )
+  fi
+  say "Gotowe: klon wrócił do stanu początkowego."
+}
+
 # ---------------------------------------------------------------- pomoc
 
 usage() {
@@ -831,6 +1033,10 @@ Komendy:
       Usuwa dane aplikacji i ładuje dane startowe od nowa, z dniem D ustawionym na dziś.
   aktualizuj
       Przenosi nowe zmiany z repozytoriów źródłowych do Twoich kopii na GitHubie.
+  fixtures
+      Tworzy brakujące klony zadań OFT-7, OFT-8 i OFT-10 w $home/klony/.
+  fixtures reset
+      W katalogu klonu: zapisuje wynik w $home/wyniki/ i przywraca klon do stanu początkowego.
   help
       Ta pomoc.
 EOF
@@ -846,6 +1052,7 @@ main() {
     rebuild) cmd_rebuild "$@" ;;
     reset-dane) cmd_reset_dane "$@" ;;
     aktualizuj) cmd_aktualizuj "$@" ;;
+    fixtures) cmd_fixtures "$@" ;;
     help | -h | --help) usage ;;
     *)
       printf 'Nieznana komenda: %s\n\n' "$command" >&2
