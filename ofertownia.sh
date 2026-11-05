@@ -1007,6 +1007,137 @@ fixtures_reset() {
   say "Gotowe: klon wrócił do stanu początkowego."
 }
 
+# ---------------------------------------------------------------- zapas
+
+backup_repo_for_key() {
+  case "$1" in
+    OFT-2) printf 'notifications\n' ;;
+    OFT-3) printf 'offers\n' ;;
+    OFT-4) printf 'candidates\n' ;;
+    OFT-5) printf 'applications\n' ;;
+    OFT-6) printf 'web\n' ;;
+    *) printf '\n' ;;
+  esac
+}
+
+apply_backup_impl() {
+  local dir="$1" sha="$2" list status path
+  list="$(mktemp)"
+  remove_on_exit "$list"
+  git -C "$dir" diff --no-renames --name-status -z main "$sha" >"$list"
+  while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+    case "$status" in
+      D)
+        rm -f "$dir/$path"
+        say "  usunięty: $path"
+        ;;
+      A)
+        git -C "$dir" checkout -q "$sha" -- "$path"
+        say "  nowy:     $path"
+        ;;
+      *)
+        git -C "$dir" checkout -q "$sha" -- "$path"
+        say "  zmieniony: $path"
+        ;;
+    esac
+  done <"$list"
+  git -C "$dir" reset -q
+}
+
+cmd_zapas() {
+  [ $# -eq 2 ] || die "Użycie: ./ofertownia.sh zapas OFT-N plan|impl (OFT-2 … OFT-6)"
+  local key="$1" kind="$2" name dir branch sha rc=0
+  case "$kind" in
+    plan | impl) ;;
+    *) die "Drugi argument to plan albo impl." ;;
+  esac
+  name="$(backup_repo_for_key "$key")"
+  [ -n "$name" ] || die "Zapas jest dla OFT-2 … OFT-6, a nie dla $key."
+  dir="$(repo_dir "$name")"
+  [ -d "$dir/.git" ] || die "Nie ma repozytorium $(display_path "$dir"). Najpierw uruchom ./ofertownia.sh setup."
+  branch="zapas/$key-$kind"
+
+  git -C "$dir" ls-remote --exit-code --heads upstream "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    say "Zapas jeszcze niedostępny."
+    exit 1
+  elif [ "$rc" -ne 0 ]; then
+    die "Nie udało się połączyć z upstream w $(display_path "$dir")."
+  fi
+  git -C "$dir" fetch -q upstream "refs/heads/$branch"
+  sha="$(git -C "$dir" rev-parse FETCH_HEAD)"
+
+  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+    git -C "$dir" stash push -q -u -m "przed zapasem $key"
+    # shellcheck disable=SC1111  # polski cudzysłów w komunikacie
+    say "Twoje niezatwierdzone zmiany są w schowku gita: „przed zapasem $key”."
+    say "Podgląd: git stash list. Przywrócenie: git stash pop."
+  fi
+
+  if [ "$kind" = "plan" ]; then
+    git -C "$dir" cat-file -e "$sha:.plans" 2>/dev/null || die "Zapas $branch nie ma katalogu .plans/."
+    git -C "$dir" checkout -q "$sha" -- .plans/
+    git -C "$dir" reset -q -- .plans/
+    say "Skopiowano plan do $(display_path "$dir")/.plans/:"
+    git -C "$dir" status --porcelain --untracked-files=all -- .plans/ | sed 's/^/  /'
+    say "Następny krok: przejrzyj plan w .plans/ i przejdź do implementacji. Nic nie zostało zatwierdzone."
+  else
+    say "Skopiowano implementację do $(display_path "$dir"):"
+    apply_backup_impl "$dir" "$sha"
+    say "Następny krok: przejrzyj zmiany (git status, git diff) i uruchom testy. Nic nie zostało zatwierdzone."
+  fi
+}
+
+# ---------------------------------------------------------------- jira-w3
+
+cmd_jira_w3() {
+  [ $# -eq 1 ] || die "Użycie: ./ofertownia.sh jira-w3 <plik|adres>"
+  local source="$1" text jira_updated="nie" dest tmp login
+  text="$(mktemp)"
+  remove_on_exit "$text"
+  case "$source" in
+    http*) curl -fsSL "$source" -o "$text" || die "Nie udało się pobrać $source." ;;
+    *)
+      [ -f "$source" ] || die "Nie ma pliku $source."
+      cp "$source" "$text"
+      ;;
+  esac
+
+  say "== Jira: nowy opis OFT-9"
+  if jira_credentials; then
+    if run_jira_seed --replace-description OFT-9 --file "$text"; then
+      jira_updated="tak"
+    else
+      say "Nie udało się zaktualizować OFT-9 (błąd wyżej). Klon przygotuję mimo to."
+    fi
+  else
+    say "Brak danych logowania do Jiry (ATLASSIAN_SITE, ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN): pomijam."
+  fi
+
+  say "== Klon ofertownia-candidates"
+  dest="$OFERTOWNIA_HOME/klony/OFT-9/ofertownia-candidates"
+  if [ -e "$dest" ]; then
+    say "$(display_path "$dest") już istnieje. Powrót do stanu początkowego:"
+    say "  cd $(display_path "$dest") && $(display_path "$SCRIPT_DIR")/ofertownia.sh fixtures reset"
+  else
+    login="$(gh_login)"
+    mkdir -p "$(dirname "$dest")"
+    tmp="$dest.tworzenie.$$"
+    remove_on_exit "$tmp"
+    git clone -q --branch main "$(private_url candidates "$login")" "$tmp"
+    (cd "$tmp" && gh repo set-default "$login/ofertownia-candidates" >/dev/null)
+    write_service_env candidates "$tmp" || true
+    printf 'key=OFT-9\nrepo=ofertownia-candidates\n' >"$tmp/.git/$CLONE_INFO_FILE"
+    mv "$tmp" "$dest"
+    say "Utworzono $(display_path "$dest")."
+  fi
+
+  say ""
+  say "Podsumowanie:"
+  say "  Jira zaktualizowana: $jira_updated"
+  say "  Klon: $(display_path "$dest")"
+}
+
 # ---------------------------------------------------------------- pomoc
 
 usage() {
@@ -1037,6 +1168,10 @@ Komendy:
       Tworzy brakujące klony zadań OFT-7, OFT-8 i OFT-10 w $home/klony/.
   fixtures reset
       W katalogu klonu: zapisuje wynik w $home/wyniki/ i przywraca klon do stanu początkowego.
+  zapas OFT-N plan|impl
+      Kopiuje gotowy plan albo implementację zadania (OFT-2 … OFT-6) do repozytorium, bez commita.
+  jira-w3 <plik|adres>
+      Podmienia opis OFT-9 w Jirze i tworzy klon $home/klony/OFT-9/ofertownia-candidates.
   help
       Ta pomoc.
 EOF
@@ -1053,6 +1188,8 @@ main() {
     reset-dane) cmd_reset_dane "$@" ;;
     aktualizuj) cmd_aktualizuj "$@" ;;
     fixtures) cmd_fixtures "$@" ;;
+    zapas) cmd_zapas "$@" ;;
+    jira-w3) cmd_jira_w3 "$@" ;;
     help | -h | --help) usage ;;
     *)
       printf 'Nieznana komenda: %s\n\n' "$command" >&2
