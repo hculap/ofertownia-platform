@@ -76,7 +76,8 @@ display_path() {
 confirm() {
   local answer=""
   printf '%s ' "$1"
-  read -r answer || answer=""
+  # Bez || true ostatnia linia bez znaku nowej linii (np. printf t | ...) ginęłaby.
+  read -r answer || true
   case "$answer" in
     t | T) return 0 ;;
   esac
