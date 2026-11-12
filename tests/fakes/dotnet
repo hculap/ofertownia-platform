@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Atrapa dotnet dla tests/run.sh: zapisuje argumenty i katalog roboczy w $FAKE_DOTNET_LOG.
+set -euo pipefail
+printf 'dotnet %s\n' "$*" >>"$FAKE_DOTNET_LOG"
+printf 'cwd %s\n' "$(pwd -P)" >>"$FAKE_DOTNET_LOG"
+exit "${FAKE_DOTNET_EXIT:-0}"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Atrapa docker dla tests/run.sh: zapisuje wywołania w $FAKE_DOCKER_LOG.
+# compose ps zwraca dla każdej usługi stan $FAKE_DOCKER_STATE (running) i $FAKE_DOCKER_HEALTH (healthy).
+set -euo pipefail
+printf 'docker %s\n' "$*" >>"$FAKE_DOCKER_LOG"
+services="offers applications candidates notifications candidate-web employer-web postgres rabbitmq mailpit"
+
+if [ "${1:-}" = "compose" ]; then
+  shift
+  case " $* " in
+    *" version "*) echo "Docker Compose version v2.99.0 (atrapa)" ;;
+    *" config --services "*) printf '%s\n' $services ;;
+    *" config --format json "*)
+      echo '{"name":"ofertownia","volumes":{"postgres-data":{"name":"ofertownia_postgres-data"}}}'
+      ;;
+    *" ps --services --status running "*) printf '%s\n' $services ;;
+    *" ps "*)
+      for svc in $services; do
+        printf '%s %s %s\n' "$svc" "${FAKE_DOCKER_STATE:-running}" "${FAKE_DOCKER_HEALTH:-healthy}"
+      done
+      ;;
+    *) ;;
+  esac
+  exit 0
+fi
+
+case "${1:-} ${2:-}" in
+  "volume inspect" | "volume rm") exit 0 ;;
+esac
+echo "atrapa docker: nieobsługiwane wywołanie: $*" >&2
+exit 1
