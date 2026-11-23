@@ -140,9 +140,9 @@ i opisuje, jak założyć projekt od nowa.
 tests/run.sh
 ```
 
-Testy działają w katalogu tymczasowym: lokalne repozytoria zamiast GitHuba, atrapy `gh`, `docker`
-i `dotnet`, osobny katalog domowy. Nie dotykają `~/ofertownia`, GitHuba, Dockera ani Jiry. Wynik to
-PASS albo FAIL dla każdego przypadku. Testy konwersji opisów zadań do formatu Jiry są w
+Testy działają w katalogu tymczasowym: lokalne repozytoria zamiast GitHuba, atrapy `gh`, `docker`,
+`dotnet`, `curl` i `claude`, osobny katalog domowy. Nie dotykają `~/ofertownia`, GitHuba, Dockera, Jiry
+ani usług uruchomionych na tym komputerze. Wynik to PASS albo FAIL dla każdego przypadku. Testy konwersji opisów zadań do formatu Jiry są w
 `tests/test_jira_seed.py` (uruchamia je też `tests/run.sh`).
 
 ## Windows

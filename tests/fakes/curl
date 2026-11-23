@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Atrapa curl dla tests/run.sh: zapisuje adresy w $FAKE_CURL_LOG i nie łączy się z siecią.
+# Odpowiada tylko adres, który zawiera któryś z wpisów $FAKE_CURL_UP (wpisy oddzielone spacją).
+# Z -o <plik> zapisuje do pliku treść $FAKE_CURL_BODY.
+set -euo pipefail
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o | --max-time)
+      [ "$1" = "-o" ] && out="$2"
+      shift 2
+      ;;
+    -*) shift ;;
+    *)
+      url="$1"
+      shift
+      ;;
+  esac
+done
+printf 'curl %s\n' "$url" >>"$FAKE_CURL_LOG"
+for up in ${FAKE_CURL_UP:-}; do
+  case "$url" in
+    *"$up"*)
+      if [ -n "$out" ] && [ "$out" != "/dev/null" ]; then
+        cat "${FAKE_CURL_BODY:-/dev/null}" >"$out"
+      fi
+      exit 0
+      ;;
+  esac
+done
+echo "curl: (7) Failed to connect" >&2
+exit 7

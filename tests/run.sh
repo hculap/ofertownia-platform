@@ -2,8 +2,8 @@
 # Testy ofertownia.sh i skryptów pomocniczych.
 #
 # Wszystko dzieje się w katalogu tymczasowym: lokalne repozytoria (file://) zamiast GitHuba,
-# atrapy gh, docker i dotnet na początku PATH, osobny HOME i TMPDIR. Prawdziwy ~/ofertownia,
-# GitHub, Docker i Jira nie są używane.
+# atrapy gh, docker, dotnet, curl i claude na początku PATH, osobny HOME i TMPDIR, wejście
+# z /dev/null. Prawdziwy ~/ofertownia, GitHub, Docker, Jira i usługi na localhost nie są używane.
 #
 # Użycie: tests/run.sh
 #   KEEP_SANDBOX=1 tests/run.sh   zostawia katalog tymczasowy do obejrzenia
@@ -51,10 +51,12 @@ export FAKE_GH_LOGIN="tester"
 export FAKE_GH_LOG="$SANDBOX/gh.log"
 export FAKE_DOCKER_LOG="$SANDBOX/docker.log"
 export FAKE_DOTNET_LOG="$SANDBOX/dotnet.log"
+export FAKE_CURL_LOG="$SANDBOX/curl.log"
+export FAKE_CLAUDE_LOG="$SANDBOX/claude.log"
 export PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_NOSYSTEM=1
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR OFERTOWNIA_COMPOSE GIT_DIR GIT_WORK_TREE
-unset ATLASSIAN_SITE ATLASSIAN_EMAIL ATLASSIAN_API_TOKEN FAKE_GH_INVITATIONS
+unset ATLASSIAN_SITE ATLASSIAN_EMAIL ATLASSIAN_API_TOKEN FAKE_GH_INVITATIONS FAKE_CURL_UP FAKE_CURL_BODY FAKE_CLAUDE_PLUGINS
 
 case "$OFERTOWNIA_HOME" in
   "$SANDBOX"/*) ;;
@@ -66,7 +68,7 @@ esac
 [ "$OFERTOWNIA_HOME" != "$REAL_HOME/ofertownia" ] || exit 1
 
 mkdir -p "$HOME" "$TMPDIR" "$SANDBOX/bin" "$SANDBOX/logs" "$SANDBOX/upstream" "$SANDBOX/github" "$SANDBOX/work"
-cp "$ROOT/tests/fakes/gh" "$ROOT/tests/fakes/docker" "$ROOT/tests/fakes/dotnet" "$SANDBOX/bin/"
+cp "$ROOT"/tests/fakes/* "$SANDBOX/bin/"
 chmod +x "$SANDBOX/bin/"*
 
 git config --global user.name "Test"
@@ -116,6 +118,11 @@ expect_file() { [ -e "$1" ] || [ -L "$1" ] || fail "brak: $1"; }
 expect_no_file() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail "nie powinno istnieć: $1"; }
 
 env_value() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
+# Bez potoków do grep -q: przy pipefail wczesne wyjście grepa może dać fałszywy błąd.
+PASSWORD_RE='^LOKALNE_HASLO_[A-Za-z0-9]{12}$'
+is_local_password() { [[ $1 =~ $PASSWORD_RE ]]; }
+# shellcheck disable=SC2012  # stat ma inne opcje na macOS i na Linuksie
+is_private_file() { [ "$(ls -l "$1" | cut -c1-10)" = "-rw-------" ]; }
 service_envs() {
   local svc
   for svc in offers applications candidates notifications; do
@@ -214,7 +221,7 @@ t_help() {
 
 t_portability() {
   local files hits
-  files="$ROOT/ofertownia.sh $ROOT/seed/distribute.sh $ROOT/scripts/check-contracts.sh $ROOT/tests/fakes/gh $ROOT/tests/fakes/docker $ROOT/tests/fakes/dotnet"
+  files="$ROOT/ofertownia.sh $ROOT/seed/distribute.sh $ROOT/scripts/check-contracts.sh $(printf '%s ' "$ROOT"/tests/fakes/*)"
   # Konstrukcje bash 4+ i opcje dostępne tylko w narzędziach GNU (macOS ma bash 3.2 i narzędzia BSD).
   # shellcheck disable=SC2086
   hits="$(grep -nE 'declare -[An]|local -[An]|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^)|\|&|&>>|wait -n|coproc|readlink -f|date -d|sed -i|cp --parents|(^|[^a-z_])timeout |stat -c|grep -P|xargs -r|(^|[^a-z_])realpath |sort -V|EPOCHSECONDS|\[-1\]\}' $files | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
@@ -319,18 +326,19 @@ t_setup_creates_everything() {
   expect_eq "$(head -n 1 "$env_file")" "$(head -n 1 "$ROOT/.env.example")" "początek .env"
   for key in POSTGRES_PASSWORD OFFERS_DB_PASSWORD APPLICATIONS_DB_PASSWORD CANDIDATES_DB_PASSWORD NOTIFICATIONS_DB_PASSWORD RABBITMQ_PASSWORD; do
     value="$(env_value "$key" "$env_file")"
-    printf '%s\n' "$value" | grep -qE '^LOKALNE_HASLO_[A-Za-z0-9]{12}$' || fail "$key ma zły format: $value"
+    is_local_password "$value" || fail "$key ma zły format: $value"
     values="$values$value"$'\n'
   done
   expect_eq "$(printf '%s' "$values" | sort -u | wc -l | tr -d ' ')" "6" "liczba różnych haseł"
   expect_eq "$(env_value OFERTOWNIA_DATA_DAY "$env_file")" "$TODAY" "dzień D"
-  ls -l "$env_file" | grep -q '^-rw-------' || fail ".env platformy powinien mieć prawa 600"
+  is_private_file "$env_file" || fail ".env platformy powinien mieć prawa 600"
   for svc in offers applications candidates notifications; do
     expected="ConnectionStrings__Database='Host=localhost;Port=5432;Database=$svc;Username=$svc;Password=$(env_value "$(printf '%s' "$svc" | tr '[:lower:]' '[:upper:]')_DB_PASSWORD" "$env_file")'"
     expect_eq "$(cat "$OFERTOWNIA_HOME/ofertownia-$svc/.env")" "$expected" ".env usługi $svc"
-    ls -l "$OFERTOWNIA_HOME/ofertownia-$svc/.env" | grep -q '^-rw-------' || fail ".env $svc powinien mieć prawa 600"
+    is_private_file "$OFERTOWNIA_HOME/ofertownia-$svc/.env" || fail ".env $svc powinien mieć prawa 600"
   done
   # Zmienna z pliku .env usługi musi przetrwać wczytanie przez powłokę.
+  # shellcheck source=/dev/null disable=SC2154  # zmienna pochodzi z wczytanego pliku
   value="$(set -a && . "$OFERTOWNIA_HOME/ofertownia-offers/.env" && printf '%s' "$ConnectionStrings__Database")"
   case "$value" in
     "Host=localhost;Port=5432;Database=offers;Username=offers;Password=LOKALNE_HASLO_"*) ;;
@@ -354,7 +362,7 @@ t_setup_is_idempotent() {
   expect_out "pomijam"
   expect_eq "$(env_value OFERTOWNIA_DATA_DAY "$env_file")" "2026-11-30" "dzień D po ponownym setup"
   rabbit="$(env_value RABBITMQ_PASSWORD "$env_file")"
-  printf '%s\n' "$rabbit" | grep -qE '^LOKALNE_HASLO_[A-Za-z0-9]{12}$' || fail "puste hasło nie zostało uzupełnione"
+  is_local_password "$rabbit" || fail "puste hasło nie zostało uzupełnione"
   expect_eq "$(grep -v '^RABBITMQ_PASSWORD=' "$env_file" | cksum)" "$before_env" "pozostałe wpisy .env"
   expect_eq "$(service_envs | cksum)" "$before_services" "pliki .env usług"
   if grep -q "repo create" "$FAKE_GH_LOG"; then fail "ponowny setup tworzył repozytoria"; fi
@@ -391,6 +399,15 @@ t_setup_from_manual_platform_clone() {
 
 t_check_repositories() {
   local env_file="$OFERTOWNIA_HOME/ofertownia-platform/.env" name
+  run_script "" check
+  expect_out "nie udało się odczytać"
+  set +e
+  OUT="$(FAKE_CLAUDE_PLUGINS="z-cli@katalog  1.0.0" "$SCRIPT" check 2>&1)"
+  CODE=$?
+  set -e
+  expect_out "z-cli@katalog  1.0.0"
+  grep -q "^claude plugin list$" "$FAKE_CLAUDE_LOG" || fail "brak wywołania claude plugin list"
+
   mkdir -p "$HOME/.claude/plugins"
   printf '%s\n' '{"version": 2, "plugins": {"przyklad@katalog": [{"scope": "user", "version": "1.2.3"}]}}' \
     >"$HOME/.claude/plugins/installed_plugins.json"
@@ -407,9 +424,17 @@ t_check_repositories() {
   expect_out "Dane startowe są za stare: ./ofertownia.sh reset-dane"
 
   set_env_value OFERTOWNIA_DATA_DAY 2026-12-07 "$env_file"
-  run_script "" check
+  : >"$FAKE_CURL_LOG"
+  set +e
+  OUT="$(FAKE_CURL_UP="localhost:5101/ localhost:3000/" "$SCRIPT" check 2>&1)"
+  CODE=$?
+  set -e
   expect_out "✔ dzień D: 2026-12-07"
   expect_no_out "za stare"
+  expect_out "✔ offers (http://localhost:5101/health)"
+  expect_out "✔ aplikacja kandydata (http://localhost:3000/api/health)"
+  expect_out "✘ applications nie odpowiada (http://localhost:5102/health)"
+  expect_eq "$(wc -l <"$FAKE_CURL_LOG" | tr -d ' ')" "7" "liczba sprawdzonych adresów"
 }
 
 t_check_reports_repository_problems() {
@@ -453,7 +478,7 @@ t_para() {
 # ---------------------------------------------------------------- przypadki: klony
 
 t_fixtures() {
-  local dir commit
+  local dir commit leftover
   run_script "" fixtures
   expect_code 0
   expect_out "$K10: jeszcze niedostępne"
@@ -474,7 +499,9 @@ t_fixtures() {
     expect_out "$key: ~/ofertownia/klony/$key/$repo — commit $(git -C "$dir" rev-parse --short HEAD)"
     expect_eq "$(git -C "$dir" tag)" "" "tagi w $key"
   done
-  if ls "$OFERTOWNIA_HOME"/klony/*/ | grep -q tworzenie; then fail "zostały katalogi tymczasowe"; fi
+  for leftover in "$OFERTOWNIA_HOME"/klony/*/*.tworzenie.*; do
+    if [ -e "$leftover" ]; then fail "został katalog tymczasowy: $leftover"; fi
+  done
 
   push_branch applications "$K10/application-notes" change_notes
   run_script "" fixtures
@@ -509,6 +536,18 @@ t_jira_w3_without_credentials() {
   expect_out "już istnieje"
   run_script "" jira-w3 "$SANDBOX/nie-ma-takiego-pliku.md"
   expect_code 1
+
+  set +e
+  OUT="$(FAKE_CURL_UP="opisy.example.test" FAKE_CURL_BODY="$text" "$SCRIPT" jira-w3 https://opisy.example.test/opis.md 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 0
+  expect_out "już istnieje"
+  grep -q "^curl https://opisy.example.test/opis.md$" "$FAKE_CURL_LOG" || fail "opis nie był pobierany"
+  run_script "" jira-w3 https://niedostepny.example.test/opis.md
+  expect_code 1
+  expect_out "Nie udało się pobrać https://niedostepny.example.test/opis.md"
+  expect_eq "$(ls -A "$TMPDIR")" "" "pliki tymczasowe po pobraniu"
 }
 
 # ---------------------------------------------------------------- przypadki: fixtures reset, odmowy
@@ -699,7 +738,7 @@ t_reset_bug_clone() {
   expect_code 0
   expect_out "Gotowe: klon wrócił do stanu początkowego."
   cmp -s "$dir/.env" "$env_copy" || fail ".env klonu różni się od stanu sprzed powrotu"
-  ls -l "$dir/.env" | grep -q '^-rw-------' || fail ".env klonu powinien mieć prawa 600"
+  is_private_file "$dir/.env" || fail ".env klonu powinien mieć prawa 600"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$head" "HEAD klonu"
   expect_eq "$(git -C "$dir" status --porcelain)" "" "stan klonu"
   expect_eq "$(cat "$dir/.claude/settings.json")" '{"permissions": {"allow": []}}' "zatwierdzone ustawienia"
@@ -721,7 +760,10 @@ t_backup_plan() {
   expect_code 0
   expect_out "przed zapasem $K5"
   expect_out "git stash pop"
-  git -C "$dir" stash list | grep -q "przed zapasem $K5" || fail "brak wpisu w git stash"
+  case "$(git -C "$dir" stash list)" in
+    *"przed zapasem $K5"*) ;;
+    *) fail "brak wpisu w git stash" ;;
+  esac
   expect_eq "$(cat "$dir/.plans/statystyki.md" | head -n 1)" "# Plan" "plik planu"
   expect_eq "$(git -C "$dir" diff --cached --name-only)" "" "pliki w indeksie"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$head" "HEAD"
@@ -857,7 +899,7 @@ run_case() {
   (
     set -e
     "$fn"
-  ) >"$SANDBOX/logs/$fn.log" 2>&1
+  ) </dev/null >"$SANDBOX/logs/$fn.log" 2>&1
   rc=$?
   set -e
   if [ "$rc" -eq 0 ]; then

@@ -9,11 +9,11 @@ if [ "${1:-}" = "compose" ]; then
   shift
   case " $* " in
     *" version "*) echo "Docker Compose version v2.99.0 (atrapa)" ;;
-    *" config --services "*) printf '%s\n' $services ;;
+    *" config --services "*) printf '%s\n' "$services" | tr ' ' '\n' ;;
     *" config --format json "*)
       echo '{"name":"ofertownia","volumes":{"postgres-data":{"name":"ofertownia_postgres-data"}}}'
       ;;
-    *" ps --services --status running "*) printf '%s\n' $services ;;
+    *" ps --services --status running "*) printf '%s\n' "$services" | tr ' ' '\n' ;;
     *" ps "*)
       for svc in $services; do
         printf '%s %s %s\n' "$svc" "${FAKE_DOCKER_STATE:-running}" "${FAKE_DOCKER_HEALTH:-healthy}"

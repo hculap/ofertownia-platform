@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Atrapa CLI Claude Code dla tests/run.sh: obsługuje tylko „plugin list”.
+# Wypisuje treść $FAKE_CLAUDE_PLUGINS, a bez niej kończy się błędem.
+set -euo pipefail
+printf 'claude %s\n' "$*" >>"$FAKE_CLAUDE_LOG"
+if [ "$*" = "plugin list" ] && [ -n "${FAKE_CLAUDE_PLUGINS:-}" ]; then
+  printf '%s\n' "$FAKE_CLAUDE_PLUGINS"
+  exit 0
+fi
+exit 1
