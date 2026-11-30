@@ -22,6 +22,7 @@ K9="$PROJECT_KEY-9"
 K10="$PROJECT_KEY-10"
 
 REAL_HOME="$HOME"
+REAL_PYTHON="$(command -v python3)"
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/ofertownia-testy.XXXXXX")"
 SANDBOX="$(cd "$SANDBOX" && pwd -P)"
 
@@ -393,6 +394,71 @@ t_setup_from_manual_platform_clone() {
   expect_out "to już klon źródła"
   expect_eq "$(git -C "$home/ofertownia-platform" remote get-url upstream)" "$OFERTOWNIA_UPSTREAM/ofertownia-platform.git" "upstream"
   expect_eq "$(git -C "$home/ofertownia-platform" remote get-url origin)" "$OFERTOWNIA_GITHUB/drugi/ofertownia-platform.git" "origin"
+}
+
+# make_broken_python <katalog> <wszystko|hasla>: python3, który kończy się błędem jak na macOS
+# bez narzędzi Xcode. „hasla”: błąd tylko przy generowaniu haseł, reszta idzie do prawdziwego python3.
+make_broken_python() {
+  mkdir -p "$1"
+  cat >"$1/python3" <<EOF
+#!/bin/sh
+case "$2:\$*" in
+  wszystko:* | hasla:*LOKALNE_HASLO_*)
+    echo "xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)" >&2
+    exit 1
+    ;;
+esac
+exec "$REAL_PYTHON" "\$@"
+EOF
+  chmod +x "$1/python3"
+}
+
+t_setup_broken_python() {
+  local home="$SANDBOX/dom-zepsuty-python" bin="$SANDBOX/zepsuty-python" env_file
+  make_broken_python "$bin/wszystko" wszystko
+  make_broken_python "$bin/hasla" hasla
+  : >"$FAKE_GH_LOG"
+  set +e
+  OUT="$(printf 't' | PATH="$bin/wszystko:$PATH" OFERTOWNIA_HOME="$home" "$SCRIPT" setup --bez-jiry --bez-dockera 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "python3 nie działa"
+  expect_out "python3 --version"
+  expect_no_out "Konto GitHub w gh"
+  expect_no_file "$home"
+  [ ! -s "$FAKE_GH_LOG" ] || fail "setup wywołał gh mimo niedziałającego python3"
+
+  set +e
+  OUT="$(printf 't' | PATH="$bin/hasla:$PATH" OFERTOWNIA_HOME="$home" "$SCRIPT" setup --bez-jiry --bez-dockera 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "Nie udało się wygenerować hasła"
+  expect_out "python3 --version"
+  expect_no_out "wygenerowane hasła"
+  expect_no_out "Następny krok"
+  env_file="$home/ofertownia-platform/.env"
+  expect_file "$env_file"
+  expect_eq "$(env_value POSTGRES_PASSWORD "$env_file")" "" "hasło po błędzie python3"
+}
+
+t_setup_without_curl() {
+  local bin="$SANDBOX/bez-curl" home="$SANDBOX/dom-bez-curl" tool
+  mkdir -p "$bin"
+  for tool in bash dirname git python3; do
+    ln -s "$(command -v "$tool")" "$bin/$tool"
+  done
+  ln -s "$SANDBOX/bin/gh" "$bin/gh"
+  : >"$FAKE_GH_LOG"
+  set +e
+  OUT="$(printf 't' | PATH="$bin" OFERTOWNIA_HOME="$home" "$SCRIPT" setup --bez-jiry --bez-dockera 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "Brak programu curl"
+  expect_no_file "$home"
+  [ ! -s "$FAKE_GH_LOG" ] || fail "setup wywołał gh mimo braku curl"
 }
 
 # ---------------------------------------------------------------- przypadki: check, para
@@ -924,6 +990,8 @@ run_case "setup --bez-jiry --bez-dockera" t_setup_creates_everything
 run_case "setup ponownie: pomija gotowe kroki, nie zmienia dnia D" t_setup_is_idempotent
 run_case "setup zatrzymuje się na publicznym repozytorium" t_setup_stops_on_public_repo
 run_case "setup z ręcznie sklonowanym ofertownia-platform" t_setup_from_manual_platform_clone
+run_case "setup zatrzymuje się, gdy python3 nie działa" t_setup_broken_python
+run_case "setup zatrzymuje się bez curl" t_setup_without_curl
 run_case "check: repozytoria, usługi, wtyczki, dzień D" t_check_repositories
 run_case "check wykrywa złe remote'y i publiczne repozytorium" t_check_reports_repository_problems
 run_case "para: zaproszenie i przyjęcie" t_para

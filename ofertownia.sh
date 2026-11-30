@@ -86,8 +86,22 @@ confirm() {
 
 today() { date +%Y-%m-%d; }
 
+PYTHON_HELP="Sprawdź w terminalu: python3 --version. Na macOS zwykle brakuje narzędzi Xcode do wiersza poleceń: zainstaluj je komendą xcode-select --install albo zainstaluj Pythona ze strony https://www.python.org/downloads/."
+
+# Na macOS bez narzędzi Xcode program python3 istnieje, ale kończy się błędem.
+require_working_python() {
+  python3 -c 'import json, secrets' >/dev/null ||
+    die "python3 nie działa (uruchomienie zakończyło się błędem). $PYTHON_HELP Potem uruchom setup ponownie."
+}
+
 random_password() {
-  python3 -c 'import secrets, string; a = string.ascii_letters + string.digits; print("LOKALNE_HASLO_" + "".join(secrets.choice(a) for _ in range(12)))'
+  local value
+  value="$(python3 -c 'import secrets, string; a = string.ascii_letters + string.digits; print("LOKALNE_HASLO_" + "".join(secrets.choice(a) for _ in range(12)))')" ||
+    return 1
+  case "$value" in
+    LOKALNE_HASLO_?*) printf '%s\n' "$value" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Pliki i katalogi tymczasowe usuwane przy każdym zakończeniu skryptu.
@@ -361,7 +375,7 @@ setup_repo() {
 }
 
 setup_platform_env() {
-  local env_file="$PLATFORM_DIR/.env" key generated=0 day
+  local env_file="$PLATFORM_DIR/.env" key password generated=0 day
   [ -f "$PLATFORM_DIR/.env.example" ] || die "Brak pliku $(display_path "$PLATFORM_DIR")/.env.example."
   if [ -f "$env_file" ]; then
     step_skipped "$(display_path "$env_file") już istnieje"
@@ -374,7 +388,9 @@ setup_platform_env() {
   fi
   for key in $PASSWORD_KEYS; do
     if [ -z "$(env_get "$key" "$env_file")" ]; then
-      env_set "$key" "$(random_password)" "$env_file"
+      password="$(random_password)" ||
+        die "Nie udało się wygenerować hasła $key, bo python3 nie działa. $PYTHON_HELP Potem uruchom setup ponownie."
+      env_set "$key" "$password" "$env_file"
       generated=$((generated + 1))
     fi
   done
@@ -456,6 +472,8 @@ cmd_setup() {
   require_tool git "https://git-scm.com/downloads"
   require_tool gh "https://cli.github.com"
   require_tool python3 "https://www.python.org/downloads/"
+  require_working_python
+  require_tool curl "https://curl.se/download.html"
   if [ "$use_docker" -eq 1 ]; then
     require_tool docker "https://docs.docker.com/get-started/get-docker/"
     # shellcheck disable=SC2086
