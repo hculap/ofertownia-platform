@@ -628,32 +628,51 @@ t_jira_w3_without_credentials() {
 
 # ---------------------------------------------------------------- przypadki: fixtures reset, odmowy
 
-REFUSAL_LINE="Komenda odmówiła? Jesteś w złym katalogu: cd ~/ofertownia/klony/$PROJECT_KEY-N/<repozytorium>"
+# Podpowiedzi po odmowie. $HOME zostaje tekstem, bo tak wygląda komenda do wklejenia w terminalu.
+# shellcheck disable=SC2016
+WRONG_DIR_HINT='jesteś w złym katalogu. Przejdź do katalogu klonu: cd "$HOME/ofertownia/klony/'"$PROJECT_KEY"'-N/<repozytorium>"'
+# shellcheck disable=SC2016
+wrong_dir_hint() { printf 'jesteś w złym katalogu. Przejdź do katalogu klonu: cd "$HOME/ofertownia/klony/%s/%s"' "$1" "$2"; }
+DAMAGED_HINT="katalog jest właściwy, ale klon jest uszkodzony"
+# shellcheck disable=SC2016
+damaged_clone_command() { printf 'rm -rf "$HOME/ofertownia/klony/%s/%s"' "$1" "$2"; }
 
-# expect_refusal <katalog-uruchomienia> <powód> <katalog-do-odcisku>...
+# expect_refusal <katalog-uruchomienia> <powód> <podpowiedź> <katalog-do-odcisku>...
 expect_refusal() {
-  local run_dir="$1" reason="$2" dir before="" after=""
-  shift 2
+  local run_dir="$1" reason="$2" hint="$3" dir before="" after=""
+  shift 3
   for dir in "$@"; do before="$before $(dir_state "$dir")"; done
   run_in "$run_dir" "" fixtures reset
   for dir in "$@"; do after="$after $(dir_state "$dir")"; done
   expect_code 1
   expect_out "$reason"
-  expect_out "$REFUSAL_LINE"
+  expect_out "$hint"
   expect_no_out "Gotowe"
   expect_eq "$after" "$before" "stan katalogów po odmowie"
   expect_no_file "$OFERTOWNIA_HOME/wyniki"
 }
 
+# expect_damaged_refusal <klucz> <repozytorium> <powód> <polecenie odtworzenia>
+expect_damaged_refusal() {
+  local dir
+  dir="$(clone_dir "$1" "$2")"
+  expect_refusal "$dir" "$3" "$DAMAGED_HINT" "$dir"
+  expect_out "$(damaged_clone_command "$1" "$2")"
+  expect_out "./ofertownia.sh $4"
+  expect_no_out "złym katalogu"
+}
+
 t_refuse_wrong_dir() {
-  expect_refusal "$SANDBOX" "nie jest klonem" "$(clone_dir "$K7" ofertownia-offers)"
+  expect_refusal "$SANDBOX" "nie jest klonem" "$WRONG_DIR_HINT" "$(clone_dir "$K7" ofertownia-offers)"
+  expect_refusal "$OFERTOWNIA_HOME/klony/$K7" "nie jest klonem" "$(wrong_dir_hint "$K7" ofertownia-offers)" \
+    "$(clone_dir "$K7" ofertownia-offers)"
 }
 
 t_refuse_ticket_working_tree() {
   local dir="$OFERTOWNIA_HOME/ofertownia-offers"
   printf 'moja praca\n' >"$dir/src/praca.txt"
   printf 'zmiana\n' >>"$dir/README.md"
-  expect_refusal "$dir" "nie jest klonem" "$dir"
+  expect_refusal "$dir" "nie jest klonem" "$WRONG_DIR_HINT" "$dir"
   expect_file "$dir/src/praca.txt"
 }
 
@@ -662,7 +681,7 @@ t_refuse_valid_clone_outside_clones_dir() {
   mkdir -p "$SANDBOX/kopia"
   cp -R "$(clone_dir "$K7" ofertownia-offers)" "$copy"
   printf 'sentinel\n' >"$copy/sentinel.txt"
-  expect_refusal "$copy" "nie jest klonem" "$copy"
+  expect_refusal "$copy" "nie jest klonem" "$WRONG_DIR_HINT" "$copy"
 }
 
 t_refuse_wrong_repo_for_key() {
@@ -671,7 +690,8 @@ t_refuse_wrong_repo_for_key() {
   cp -R "$(clone_dir "$K7" ofertownia-offers)" "$wrong"
   printf 'key=%s\nrepo=ofertownia-applications\ncommit=%s\n' "$K7" "$(git -C "$wrong" rev-parse HEAD)" >"$wrong/.git/ofertownia-klon"
   printf 'sentinel\n' >"$wrong/sentinel.txt"
-  expect_refusal "$wrong" "Klon $K7 to ofertownia-offers, a ten katalog to ofertownia-applications" "$wrong"
+  expect_refusal "$wrong" "Klon $K7 to ofertownia-offers, a ten katalog to ofertownia-applications" \
+    "$(wrong_dir_hint "$K7" ofertownia-offers)" "$wrong"
   rm -rf "$wrong"
 }
 
@@ -679,8 +699,18 @@ t_refuse_subdirectory() {
   local dir
   dir="$(clone_dir "$K7" ofertownia-offers)"
   printf 'sentinel\n' >"$dir/src/sentinel.txt"
-  expect_refusal "$dir/src" "podkatalog klonu" "$dir"
+  expect_refusal "$dir/src" "podkatalog klonu" "$(wrong_dir_hint "$K7" ofertownia-offers)" "$dir"
   rm "$dir/src/sentinel.txt"
+}
+
+t_refuse_clone_without_git() {
+  local dir
+  dir="$(clone_dir "$K7" ofertownia-offers)"
+  mv "$dir/.git" "$SANDBOX/odlozony-git"
+  printf 'sentinel\n' >"$dir/sentinel.txt"
+  expect_damaged_refusal "$K7" ofertownia-offers "nie ma repozytorium git" fixtures
+  rm "$dir/sentinel.txt"
+  mv "$SANDBOX/odlozony-git" "$dir/.git"
 }
 
 t_refuse_symlinked_clone_path() {
@@ -691,7 +721,7 @@ t_refuse_symlinked_clone_path() {
   ln -s "$moved" "$dir"
   printf 'sentinel\n' >"$moved/sentinel.txt"
   # cd przez dowiązanie: ścieżka logiczna wygląda poprawnie, fizyczna jest poza klony/.
-  expect_refusal "$dir" "nie jest klonem" "$moved"
+  expect_refusal "$dir" "nie jest klonem" "$WRONG_DIR_HINT" "$moved"
   rm "$moved/sentinel.txt"
   rm "$dir"
   mv "$moved" "$dir"
@@ -702,7 +732,7 @@ t_refuse_missing_clone_info() {
   dir="$(clone_dir "$K8" ofertownia-applications)"
   mv "$dir/.git/ofertownia-klon" "$SANDBOX/opis-klonu"
   printf 'sentinel\n' >"$dir/sentinel.txt"
-  expect_refusal "$dir" "Brak pliku .git/ofertownia-klon" "$dir"
+  expect_damaged_refusal "$K8" ofertownia-applications "Brak pliku .git/ofertownia-klon" fixtures
   mv "$SANDBOX/opis-klonu" "$dir/.git/ofertownia-klon"
   rm "$dir/sentinel.txt"
 }
@@ -713,7 +743,8 @@ t_refuse_mismatched_clone_info() {
   saved="$(cat "$dir/.git/ofertownia-klon")"
   printf 'key=%s\nrepo=ofertownia-applications\ncommit=%s\n' "$K10" "$(git -C "$dir" rev-parse HEAD)" >"$dir/.git/ofertownia-klon"
   printf 'sentinel\n' >"$dir/sentinel.txt"
-  expect_refusal "$dir" "opisuje $K10/ofertownia-applications, a ten katalog to $K8/ofertownia-applications" "$dir"
+  expect_damaged_refusal "$K8" ofertownia-applications \
+    "opisuje $K10/ofertownia-applications, a ten katalog to $K8/ofertownia-applications" fixtures
   printf '%s\n' "$saved" >"$dir/.git/ofertownia-klon"
   rm "$dir/sentinel.txt"
 }
@@ -723,7 +754,7 @@ t_refuse_clone_with_remote() {
   dir="$(clone_dir "$K8" ofertownia-applications)"
   git -C "$dir" remote add origin "$OFERTOWNIA_UPSTREAM/ofertownia-applications.git"
   printf 'sentinel\n' >"$dir/sentinel.txt"
-  expect_refusal "$dir" "nie może mieć zdalnych repozytoriów" "$dir"
+  expect_damaged_refusal "$K8" ofertownia-applications "nie może mieć zdalnych repozytoriów" fixtures
   git -C "$dir" remote remove origin
   rm "$dir/sentinel.txt"
 }
@@ -733,8 +764,24 @@ t_refuse_bug_clone_with_wrong_origin() {
   dir="$(clone_dir "$K9" ofertownia-candidates)"
   git -C "$dir" remote set-url origin "$OFERTOWNIA_UPSTREAM/ofertownia-candidates.git"
   printf 'sentinel\n' >"$dir/sentinel.txt"
-  expect_refusal "$dir" "powinien na Twoją kopię" "$dir"
+  expect_damaged_refusal "$K9" ofertownia-candidates \
+    "origin wskazuje na $OFERTOWNIA_UPSTREAM/ofertownia-candidates.git, a powinien wskazywać na Twoją kopię" "jira-w3 <plik|adres>"
+  expect_out "git remote set-url origin $OFERTOWNIA_GITHUB/tester/ofertownia-candidates.git"
   git -C "$dir" remote set-url origin "$OFERTOWNIA_GITHUB/tester/ofertownia-candidates.git"
+  rm "$dir/sentinel.txt"
+}
+
+t_refuse_bug_clone_with_wrong_push_url() {
+  local dir private
+  dir="$(clone_dir "$K9" ofertownia-candidates)"
+  private="$OFERTOWNIA_GITHUB/tester/ofertownia-candidates.git"
+  git -C "$dir" remote set-url --push origin "$OFERTOWNIA_UPSTREAM/ofertownia-candidates.git"
+  printf 'sentinel\n' >"$dir/sentinel.txt"
+  expect_damaged_refusal "$K9" ofertownia-candidates \
+    "Adres wysyłania zmian (push) dla origin to $OFERTOWNIA_UPSTREAM/ofertownia-candidates.git" "jira-w3 <plik|adres>"
+  expect_out "git remote set-url --push origin $private"
+  expect_no_out "origin wskazuje na"
+  git -C "$dir" config --unset remote.origin.pushurl
   rm "$dir/sentinel.txt"
 }
 
@@ -743,7 +790,7 @@ t_refuse_bug_clone_with_second_remote() {
   dir="$(clone_dir "$K9" ofertownia-candidates)"
   git -C "$dir" remote add upstream "$OFERTOWNIA_UPSTREAM/ofertownia-candidates.git"
   printf 'sentinel\n' >"$dir/sentinel.txt"
-  expect_refusal "$dir" "musi mieć dokładnie jeden remote" "$dir"
+  expect_damaged_refusal "$K9" ofertownia-candidates "musi mieć dokładnie jeden remote" "jira-w3 <plik|adres>"
   git -C "$dir" remote remove upstream
   rm "$dir/sentinel.txt"
 }
@@ -1028,11 +1075,13 @@ run_case "fixtures reset odmawia: katalog roboczy zadania" t_refuse_ticket_worki
 run_case "fixtures reset odmawia: poprawny klon poza klony/" t_refuse_valid_clone_outside_clones_dir
 run_case "fixtures reset odmawia: złe repozytorium dla klucza" t_refuse_wrong_repo_for_key
 run_case "fixtures reset odmawia: podkatalog klonu" t_refuse_subdirectory
+run_case "fixtures reset odmawia: klon bez .git" t_refuse_clone_without_git
 run_case "fixtures reset odmawia: ścieżka przez dowiązanie" t_refuse_symlinked_clone_path
 run_case "fixtures reset odmawia: brak pliku opisu klonu" t_refuse_missing_clone_info
 run_case "fixtures reset odmawia: niezgodny plik opisu klonu" t_refuse_mismatched_clone_info
 run_case "fixtures reset odmawia: klon z remote" t_refuse_clone_with_remote
 run_case "fixtures reset odmawia: klon błędu z obcym origin" t_refuse_bug_clone_with_wrong_origin
+run_case "fixtures reset odmawia: klon błędu z innym adresem wysyłania" t_refuse_bug_clone_with_wrong_push_url
 run_case "fixtures reset odmawia: klon błędu z drugim remote" t_refuse_bug_clone_with_second_remote
 run_case "fixtures reset odmawia: klon błędu z niezatwierdzonym .claude/" t_refuse_bug_clone_with_uncommitted_settings
 run_case "fixtures reset: zapis wyniku i powrót klonu zadania" t_reset_ticket_clone

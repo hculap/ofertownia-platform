@@ -897,10 +897,34 @@ cmd_fixtures() {
   done
 }
 
-refuse() {
-  printf '%s\n' "$1" >&2
-  printf 'Komenda odmówiła? Jesteś w złym katalogu: cd %s/klony/OFT-N/<repozytorium>\n' \
-    "$(display_path "$OFERTOWNIA_HOME")" >&2
+# Odmowy kończą komendę, zanim cokolwiek się zmieni.
+# refuse_wrong_dir <powód> [klucz]: komenda uruchomiona poza klonem. Z kluczem podaje dokładną ścieżkę.
+refuse_wrong_dir() {
+  local target="$OFERTOWNIA_HOME/klony/OFT-N/<repozytorium>" repo=""
+  [ -z "${2:-}" ] || repo="$(clone_repo_for_key "$2")"
+  [ -z "$repo" ] || target="$OFERTOWNIA_HOME/klony/$2/$repo"
+  {
+    printf '%s\n' "$1"
+    say "Komenda odmówiła: jesteś w złym katalogu. Przejdź do katalogu klonu: cd $(quoted_path "$target")"
+  } >&2
+  exit 1
+}
+
+# refuse_damaged <powód> <klucz> <repozytorium>: katalog jest właściwy, ale klon nie nadaje się do przywrócenia.
+refuse_damaged() {
+  local again="fixtures"
+  [ "$2" != "OFT-9" ] || again="jira-w3 <plik|adres>"
+  {
+    printf '%s\n' "$1"
+    say "Komenda odmówiła: katalog jest właściwy, ale klon jest uszkodzony. Możesz utworzyć go od nowa."
+    say "Najpierw skopiuj w inne miejsce pliki, które chcesz zachować, a potem uruchom:"
+    say "  cd $(quoted_path "$SCRIPT_DIR")"
+    say "  rm -rf $(quoted_path "$OFERTOWNIA_HOME/klony/$2/$3")"
+    say "  ./ofertownia.sh $again"
+    if [ "$2" = "OFT-9" ]; then
+      say "W miejsce <plik|adres> podaj ten sam plik albo adres co poprzednio."
+    fi
+  } >&2
   exit 1
 }
 
@@ -923,62 +947,70 @@ copy_paths_to() {
 
 fixtures_reset() {
   [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh fixtures reset (w katalogu klonu)"
-  local here home rel key repo expected top info info_key info_repo info_commit remotes origin_url \
+  local here home rel key="" repo expected top info info_key info_repo info_commit remotes origin_url \
     push_url login private changes stamp results n copied target env_content had_env=0
   local sha_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
 
   # 1. Trzy sprawdzenia. Każde kończy komendę, zanim cokolwiek się zmieni.
   here="$(pwd -P)"
   home="$(cd "$OFERTOWNIA_HOME" 2>/dev/null && pwd -P)" ||
-    refuse "Nie ma katalogu $(display_path "$OFERTOWNIA_HOME")."
+    refuse_wrong_dir "Nie ma katalogu $(display_path "$OFERTOWNIA_HOME")."
+  case "$here" in
+    "$home"/klony/*)
+      key="${here#"$home"/klony/}"
+      key="${key%%/*}"
+      ;;
+  esac
   case "$here" in
     "$home"/klony/*/*) ;;
-    *) refuse "Ten katalog ($here) nie jest klonem w $(display_path "$OFERTOWNIA_HOME")/klony/." ;;
+    *) refuse_wrong_dir "Ten katalog ($here) nie jest klonem w $(display_path "$OFERTOWNIA_HOME")/klony/." "$key" ;;
   esac
   rel="${here#"$home"/klony/}"
-  key="${rel%%/*}"
   repo="${rel#*/}"
   case "$repo" in
-    */*) refuse "To podkatalog klonu, a nie jego główny katalog ($here)." ;;
+    */*) refuse_wrong_dir "To podkatalog klonu, a nie jego główny katalog ($here)." "$key" ;;
   esac
   expected="$(clone_repo_for_key "$key")"
-  [ -n "$expected" ] || refuse "$key nie ma klonu do przywracania (dozwolone: OFT-7, OFT-8, OFT-9, OFT-10)."
-  [ "$repo" = "$expected" ] || refuse "Klon $key to $expected, a ten katalog to $repo."
-  [ -d "$here/.git" ] || refuse "W tym katalogu nie ma repozytorium git (.git)."
+  [ -n "$expected" ] || refuse_wrong_dir "$key nie ma klonu do przywracania (dozwolone: OFT-7, OFT-8, OFT-9, OFT-10)."
+  [ "$repo" = "$expected" ] || refuse_wrong_dir "Klon $key to $expected, a ten katalog to $repo." "$key"
+
+  # Katalog jest właściwy. Dalsze odmowy dotyczą stanu klonu.
+  [ -d "$here/.git" ] || refuse_damaged "W tym katalogu nie ma repozytorium git (.git)." "$key" "$repo"
   top="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -z "$top" ] || [ "$(cd "$top" && pwd -P)" != "$here" ]; then
-    refuse "Ten katalog nie jest głównym katalogiem repozytorium git."
+    refuse_damaged "Ten katalog nie jest głównym katalogiem repozytorium git." "$key" "$repo"
   fi
 
   info="$here/.git/$CLONE_INFO_FILE"
   [ -f "$info" ] ||
-    refuse "Brak pliku .git/$CLONE_INFO_FILE: ten katalog nie powstał przez ./ofertownia.sh fixtures ani jira-w3."
+    refuse_damaged "Brak pliku .git/$CLONE_INFO_FILE: ten katalog nie powstał przez ./ofertownia.sh fixtures ani jira-w3." "$key" "$repo"
   info_key="$(clone_info_value key "$info")"
   info_repo="$(clone_info_value repo "$info")"
   info_commit="$(clone_info_value commit "$info")"
   [ "$info_key" = "$key" ] && [ "$info_repo" = "$repo" ] ||
-    refuse "Plik .git/$CLONE_INFO_FILE opisuje ${info_key:-?}/${info_repo:-?}, a ten katalog to $key/$repo."
+    refuse_damaged "Plik .git/$CLONE_INFO_FILE opisuje ${info_key:-?}/${info_repo:-?}, a ten katalog to $key/$repo." "$key" "$repo"
   if [ "$key" != "OFT-9" ]; then
     [[ "$info_commit" =~ $sha_re ]] ||
-      refuse "Plik .git/$CLONE_INFO_FILE nie ma poprawnego wpisu commit=."
+      refuse_damaged "Plik .git/$CLONE_INFO_FILE nie ma poprawnego wpisu commit=." "$key" "$repo"
     git -C "$here" cat-file -e "$info_commit^{commit}" 2>/dev/null ||
-      refuse "Commitu $info_commit z pliku .git/$CLONE_INFO_FILE nie ma w tym repozytorium."
+      refuse_damaged "Commitu $info_commit z pliku .git/$CLONE_INFO_FILE nie ma w tym repozytorium." "$key" "$repo"
   fi
 
   remotes="$(git -C "$here" remote)"
   if [ "$key" = "OFT-9" ]; then
     [ "$remotes" = "origin" ] ||
-      refuse "Klon OFT-9 musi mieć dokładnie jeden remote, origin (ma: $(printf '%s' "${remotes:-brak}" | tr '\n' ' '))."
+      refuse_damaged "Klon OFT-9 musi mieć dokładnie jeden remote, origin (ma: $(printf '%s' "${remotes:-brak}" | tr '\n' ' '))." "$key" "$repo"
     login="$(gh_login)"
     private="$(private_url candidates "$login")"
     origin_url="$(git -C "$here" remote get-url origin)"
     push_url="$(git -C "$here" remote get-url --push origin)"
-    if ! same_url "$origin_url" "$private" || ! same_url "$push_url" "$private"; then
-      refuse "origin wskazuje na $origin_url, a powinien na Twoją kopię $private."
-    fi
+    same_url "$origin_url" "$private" ||
+      refuse_damaged "origin wskazuje na $origin_url, a powinien wskazywać na Twoją kopię $private. Popraw: git remote set-url origin $private" "$key" "$repo"
+    same_url "$push_url" "$private" ||
+      refuse_damaged "Adres wysyłania zmian (push) dla origin to $push_url, a powinien to być adres Twojej kopii $private. Popraw: git remote set-url --push origin $private" "$key" "$repo"
   else
     [ -z "$remotes" ] ||
-      refuse "Klon $key nie może mieć zdalnych repozytoriów (ma: $(printf '%s' "$remotes" | tr '\n' ' '))."
+      refuse_damaged "Klon $key nie może mieć zdalnych repozytoriów (ma: $(printf '%s' "$remotes" | tr '\n' ' '))." "$key" "$repo"
   fi
 
   # 2. OFT-9: ustawienia w .claude/ muszą być zatwierdzone, bo przywracanie je usunie.
