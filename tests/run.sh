@@ -820,6 +820,11 @@ t_reset_ticket_clone() {
   printf 'nowy plik zatwierdzony\n' >"$dir/src/zatwierdzony.txt"
   git -C "$dir" add src/zatwierdzony.txt
   git -C "$dir" commit -q -m "Commit w klonie"
+  # Dalsza praca na własnej gałęzi, też z commitem.
+  git -C "$dir" checkout -q -b praca-agenta
+  printf 'commit na gałęzi\n' >"$dir/src/na-galezi.txt"
+  git -C "$dir" add src/na-galezi.txt
+  git -C "$dir" commit -q -m "Commit na gałęzi"
   printf 'zmieniona wersja\n' >"$dir/src/app.txt"
   mkdir -p "$dir/notatki" "$dir/bin"
   printf 'nowy\n' >"$dir/notatki/nowy plik.txt"
@@ -837,13 +842,18 @@ t_reset_ticket_clone() {
   expect_eq "$(printf '%s\n' "$results" | wc -l | tr -d ' ')" "1" "liczba wyników"
   grep -q '^+zmieniona wersja' "$results/zmiany.patch" || fail "zmiany.patch bez zmiany src/app.txt"
   grep -q 'zatwierdzony.txt' "$results/commity.patch" || fail "commity.patch bez zatwierdzonego pliku"
+  grep -q 'na-galezi.txt' "$results/commity.patch" || fail "commity.patch bez pliku z gałęzi"
   expect_eq "$(cat "$results/pliki/src/app.txt")" "zmieniona wersja" "kopia src/app.txt"
+  expect_file "$results/pliki/src/zatwierdzony.txt"
+  expect_file "$results/pliki/src/na-galezi.txt"
   expect_file "$results/pliki/notatki/nowy plik.txt"
   expect_no_file "$results/pliki/bin"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$commit" "HEAD po powrocie"
   expect_eq "$(git -C "$dir" symbolic-ref --short HEAD)" "$K7/plan" "gałąź po powrocie"
+  expect_eq "$(git -C "$dir" rev-parse "refs/heads/$K7/plan")" "$commit" "gałąź zadania po powrocie"
   expect_eq "$(git -C "$dir" status --porcelain --ignored)" "" "stan po powrocie"
   expect_file "$dir/.git/ofertownia-klon"
+  expect_out "Gałąź praca-agenta została w klonie"
 }
 
 t_reset_bug_clone() {
@@ -853,13 +863,22 @@ t_reset_bug_clone() {
   git -C "$dir" add .claude
   git -C "$dir" commit -q -m "Ustawienia Claude Code"
   head="$(git -C "$dir" rev-parse HEAD)"
+  # Poprawka na osobnej gałęzi: commit i zmiany bez commita.
+  git -C "$dir" checkout -q -b poprawka
+  printf 'zatwierdzona poprawka\n' >"$dir/src/poprawka.txt"
+  git -C "$dir" add src/poprawka.txt
+  git -C "$dir" commit -q -m "Poprawka"
   printf 'poprawka\n' >>"$dir/README.md"
   printf 'nowy test\n' >"$dir/src/nowy.txt"
   printf '\n' >>"$dir/.env"
   cp -p "$dir/.env" "$env_copy"
   run_in "$dir" "" fixtures reset
   expect_code 0
-  expect_out "Gotowe: klon wrócił do stanu początkowego."
+  expect_out "Gotowe: klon wrócił do ostatniego commita na gałęzi main."
+  expect_no_out "stanu początkowego"
+  expect_out "Gałąź poprawka została w klonie"
+  expect_eq "$(git -C "$dir" symbolic-ref --short HEAD)" "main" "gałąź klonu"
+  expect_no_file "$dir/src/poprawka.txt"
   cmp -s "$dir/.env" "$env_copy" || fail ".env klonu różni się od stanu sprzed powrotu"
   is_private_file "$dir/.env" || fail ".env klonu powinien mieć prawa 600"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$head" "HEAD klonu"

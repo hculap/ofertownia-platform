@@ -928,6 +928,20 @@ refuse_damaged() {
   exit 1
 }
 
+# Gałąź, na której klon zaczyna pracę: z tabeli FIXTURES, a dla klonu z jira-w3 main.
+clone_branch_for_key() {
+  local entry
+  for entry in $FIXTURES; do
+    case "$entry" in
+      "$1":*)
+        printf '%s\n' "${entry##*:}"
+        return 0
+        ;;
+    esac
+  done
+  printf 'main\n'
+}
+
 clone_info_value() {
   awk -v key="$1" 'index($0, key "=") == 1 && !found { print substr($0, length(key) + 2); found = 1 }' "$2"
 }
@@ -948,7 +962,7 @@ copy_paths_to() {
 fixtures_reset() {
   [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh fixtures reset (w katalogu klonu)"
   local here home rel key="" repo expected top info info_key info_repo info_commit remotes origin_url \
-    push_url login private changes stamp results n copied target env_content had_env=0
+    push_url login private changes stamp results n copied base branch current env_content had_env=0
   local sha_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
 
   # 1. Trzy sprawdzenia. Każde kończy komendę, zanim cokolwiek się zmieni.
@@ -1036,20 +1050,24 @@ fixtures_reset() {
     n=$((n + 1))
   done
   mkdir -p "$results/pliki"
+  # Punkt wyjścia: commit z pliku opisu klonu, a dla klonu błędu ostatni commit.
+  base="$info_commit"
+  [ "$key" != "OFT-9" ] || base="HEAD"
   git -C "$here" diff HEAD --binary >"$results/zmiany.patch"
   if [ "$key" != "OFT-9" ] && [ "$(git -C "$here" rev-parse HEAD)" != "$info_commit" ]; then
     git -C "$here" diff "$info_commit" HEAD --binary >"$results/commity.patch"
     say "W klonie są nowe commity: ich zmiany zapisano w commity.patch."
   fi
   copied="$(cd "$here" && {
-    git diff HEAD --name-only -z
+    git diff "$base" --name-only -z
     git ls-files --others --exclude-standard -z
   } | copy_paths_to "$results/pliki")"
   say "Wynik zapisany w $(display_path "$results") (zmiany.patch, plików w pliki/: $copied)."
 
-  # 4. Powrót do stanu początkowego.
+  # 4. Powrót na gałąź klonu i do stanu początkowego.
+  branch="$(clone_branch_for_key "$key")"
+  current="$(git -C "$here" symbolic-ref -q --short HEAD || true)"
   if [ "$key" = "OFT-9" ]; then
-    target="HEAD"
     if [ -f "$here/.env" ]; then
       had_env=1
       env_content="$(
@@ -1058,10 +1076,10 @@ fixtures_reset() {
       )"
       env_content="${env_content%x}"
     fi
+    git -C "$here" checkout -q -f "$branch"
   else
-    target="$info_commit"
+    git -C "$here" checkout -q -f -B "$branch" "$info_commit"
   fi
-  git -C "$here" reset -q --hard "$target"
   git -C "$here" clean -q -fdx
   if [ "$had_env" -eq 1 ]; then
     (
@@ -1069,7 +1087,14 @@ fixtures_reset() {
       printf '%s' "$env_content" >"$here/.env"
     )
   fi
-  say "Gotowe: klon wrócił do stanu początkowego."
+  if [ -n "$current" ] && [ "$current" != "$branch" ]; then
+    say "Gałąź $current została w klonie. Klon jest z powrotem na gałęzi $branch."
+  fi
+  if [ "$key" = "OFT-9" ]; then
+    say "Gotowe: klon wrócił do ostatniego commita na gałęzi $branch."
+  else
+    say "Gotowe: klon wrócił do stanu początkowego."
+  fi
 }
 
 # ---------------------------------------------------------------- zapas
