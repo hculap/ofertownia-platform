@@ -149,6 +149,16 @@ dir_state() {
   ) | cksum
 }
 
+# run_printed_command <tekst>: uruchamia pierwszą komendę „cd …” z wyniku skryptu, która zawiera <tekst>,
+# tak jak po wklejeniu jej do terminala.
+run_printed_command() {
+  local line
+  line="$(printf '%s\n' "$OUT" | awk -v want="$1" '{ sub(/^[ \t]+/, "") } /^cd / && index($0, want) && !found { print; found = 1 }')"
+  [ -n "$line" ] || fail "brak komendy do wklejenia z: $1"
+  (cd "$SANDBOX" && bash -c "$line") >"$SANDBOX/logs/komenda.log" 2>&1 ||
+    fail "komenda nie zadziałała: $line"$'\n'"$(cat "$SANDBOX/logs/komenda.log")"
+}
+
 upstream_bare() { printf '%s/upstream/ofertownia-%s.git\n' "$SANDBOX" "$1"; }
 private_bare() { printf '%s/github/%s/ofertownia-%s.git\n' "$SANDBOX" "${2:-tester}" "$1"; }
 work_repo() { printf '%s/work/ofertownia-%s\n' "$SANDBOX" "$1"; }
@@ -190,7 +200,7 @@ push_branch() {
 change_plan() { printf 'Plan zmian\n' >.plans/plan.md; }
 change_bulk() { printf 'zmiana etapów\n' >src/bulk.txt; }
 change_notes() { printf 'notatki\n' >src/notes.txt; }
-change_backup_plan() { printf '# Plan\n\n1. Endpointy\n' >.plans/statystyki.md; }
+change_backup_plan() { printf '# Plan\n\n1. Endpointy\n' >".plans/$K5.md"; }
 change_backup_impl() {
   printf 'druga wersja\n' >src/app.txt
   printf 'statystyki\n' >src/stats.txt
@@ -818,22 +828,35 @@ t_reset_bug_clone() {
 # ---------------------------------------------------------------- przypadki: zapas, aktualizuj
 
 t_backup_plan() {
-  local dir head
+  local dir head before
   dir="$OFERTOWNIA_HOME/ofertownia-applications"
   head="$(git -C "$dir" rev-parse HEAD)"
+  # Własny plan pod tą samą ścieżką, którą zapisuje zapas.
   printf 'moja zmiana\n' >>"$dir/README.md"
+  printf 'mój plan\n' >"$dir/.plans/$K5.md"
+  before="$(dir_state "$dir")"
   run_script "" zapas "$K5" plan
   expect_code 0
   expect_out "przed zapasem $K5"
-  expect_out "git stash pop"
+  expect_out "git stash show -p --include-untracked"
   case "$(git -C "$dir" stash list)" in
     *"przed zapasem $K5"*) ;;
     *) fail "brak wpisu w git stash" ;;
   esac
-  expect_eq "$(cat "$dir/.plans/statystyki.md" | head -n 1)" "# Plan" "plik planu"
+  expect_eq "$(head -n 1 "$dir/.plans/$K5.md")" "# Plan" "plik planu"
   expect_eq "$(git -C "$dir" diff --cached --name-only)" "" "pliki w indeksie"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$head" "HEAD"
   expect_eq "$(cat "$dir/README.md")" "# ofertownia-applications" "README po schowaniu zmian"
+
+  # Drugi raz: niezmieniona kopia z zapasu nie trafia do schowka,
+  # a wypisana komenda przywraca stan sprzed pierwszego zapasu.
+  run_script "" zapas "$K5" plan
+  expect_code 0
+  expect_out "kopia z poprzedniego zapasu"
+  expect_eq "$(git -C "$dir" stash list | wc -l | tr -d ' ')" "1" "wpisy w schowku"
+  run_printed_command "git stash pop"
+  expect_eq "$(dir_state "$dir")" "$before" "stan po powrocie do własnej wersji"
+  expect_eq "$(git -C "$dir" stash list)" "" "schowek po powrocie"
 
   run_script "" zapas "$K3" plan
   expect_code 1
@@ -841,10 +864,12 @@ t_backup_plan() {
 }
 
 t_backup_impl() {
-  local dir head
+  local dir head before
   dir="$OFERTOWNIA_HOME/ofertownia-applications"
-  git -C "$dir" stash -q -u
   head="$(git -C "$dir" rev-parse HEAD)"
+  # Własna zmiana w pliku, który zmienia też zapas.
+  printf 'moja wersja\n' >"$dir/src/app.txt"
+  before="$(dir_state "$dir")"
   run_script "" zapas "$K5" impl
   expect_code 0
   expect_out "usunięty: src/old.txt"
@@ -855,7 +880,8 @@ t_backup_impl() {
   expect_no_file "$dir/src/old.txt"
   expect_eq "$(git -C "$dir" diff --cached --name-only)" "" "pliki w indeksie"
   expect_eq "$(git -C "$dir" rev-parse HEAD)" "$head" "HEAD"
-  git -C "$dir" stash -q -u
+  run_printed_command "git stash pop"
+  expect_eq "$(dir_state "$dir")" "$before" "stan po powrocie do własnej wersji"
 }
 
 t_aktualizuj() {

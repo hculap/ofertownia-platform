@@ -38,6 +38,7 @@ BUILDABLE_SERVICES="offers applications candidates notifications candidate-web e
 PASSWORD_KEYS="POSTGRES_PASSWORD OFFERS_DB_PASSWORD APPLICATIONS_DB_PASSWORD CANDIDATES_DB_PASSWORD NOTIFICATIONS_DB_PASSWORD RABBITMQ_PASSWORD"
 DATA_DAY_MINIMUM="2026-12-06"
 CLONE_INFO_FILE="ofertownia-klon"
+BACKUP_STATE_FILE="ofertownia-zapas"
 
 # ---------------------------------------------------------------- wspólne
 
@@ -70,6 +71,19 @@ display_path() {
     "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;;
     *) printf '%s\n' "$1" ;;
   esac
+}
+
+# Ścieżka do wklejenia w terminalu: w cudzysłowie, z $HOME zamiast katalogu domowego.
+# shellcheck disable=SC2016  # $HOME ma zostać tekstem
+quoted_path() {
+  local path="$1" prefix=""
+  case "$path" in
+    "$HOME"/*)
+      prefix='$HOME/'
+      path="${path#"$HOME"/}"
+      ;;
+  esac
+  printf '"%s%s"\n' "$prefix" "$(printf '%s' "$path" | sed 's/[\\"$`]/\\&/g')"
 }
 
 # Pyta o potwierdzenie. Zgoda tylko po odpowiedzi „t”.
@@ -1063,9 +1077,30 @@ apply_backup_impl() {
   git -C "$dir" reset -q
 }
 
+# Stan plików w katalogu roboczym (śledzone i nowe, bez ignorowanych) jako drzewo gita.
+worktree_tree() {
+  local index="$1/.git/$BACKUP_STATE_FILE.index" tree rc=0
+  rm -f "$index"
+  tree="$(GIT_INDEX_FILE="$index" git -C "$1" add -A && GIT_INDEX_FILE="$index" git -C "$1" write-tree)" || rc=$?
+  rm -f "$index"
+  [ "$rc" -eq 0 ] || return "$rc"
+  printf '%s\n' "$tree"
+}
+
+print_stash_advice() {
+  local key="$1" here
+  here="$(quoted_path "$2")"
+  # shellcheck disable=SC1111  # polski cudzysłów w komunikacie
+  say "Twoje niezatwierdzone zmiany są w schowku gita: „przed zapasem $key”."
+  say "  Podgląd:"
+  say "    cd $here && git stash show -p --include-untracked"
+  say "  Powrót do Twojej wersji (usuwa kopię z zapasu i wszystko, co zmieniłeś po niej):"
+  say "    cd $here && git checkout -- . && git clean -fd && git stash pop"
+}
+
 cmd_zapas() {
   [ $# -eq 2 ] || die "Użycie: ./ofertownia.sh zapas OFT-N plan|impl (OFT-2 … OFT-6)"
-  local key="$1" kind="$2" name dir branch sha rc=0
+  local key="$1" kind="$2" name dir branch sha state rc=0
   case "$kind" in
     plan | impl) ;;
     *) die "Drugi argument to plan albo impl." ;;
@@ -1086,11 +1121,15 @@ cmd_zapas() {
   git -C "$dir" fetch -q upstream "refs/heads/$branch"
   sha="$(git -C "$dir" rev-parse FETCH_HEAD)"
 
+  # Niezmieniona kopia z poprzedniego zapasu nie trafia do schowka. Dzięki temu na górze schowka
+  # zostają zmiany sprzed pierwszego zapasu i jedno „git stash pop” do nich wraca.
+  state="$dir/.git/$BACKUP_STATE_FILE"
   if [ -n "$(git -C "$dir" status --porcelain)" ]; then
-    git -C "$dir" stash push -q -u -m "przed zapasem $key"
-    # shellcheck disable=SC1111  # polski cudzysłów w komunikacie
-    say "Twoje niezatwierdzone zmiany są w schowku gita: „przed zapasem $key”."
-    say "Podgląd: git stash list. Przywrócenie: git stash pop."
+    if [ -f "$state" ] && [ "$(cat "$state")" = "$(worktree_tree "$dir")" ]; then
+      say "Zmiany w $(display_path "$dir") to tylko niezmieniona kopia z poprzedniego zapasu, więc nie trafiają do schowka."
+    else
+      git -C "$dir" stash push -q -u -m "przed zapasem $key"
+    fi
   fi
 
   if [ "$kind" = "plan" ]; then
@@ -1105,6 +1144,11 @@ cmd_zapas() {
     apply_backup_impl "$dir" "$sha"
     say "Następny krok: przejrzyj zmiany (git status, git diff) i uruchom testy. Nic nie zostało zatwierdzone."
   fi
+  worktree_tree "$dir" >"$state" || rm -f "$state"
+
+  case "$(git -C "$dir" stash list -n 1)" in
+    *": przed zapasem $key") print_stash_advice "$key" "$dir" ;;
+  esac
 }
 
 # ---------------------------------------------------------------- jira-w3
