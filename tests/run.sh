@@ -558,6 +558,7 @@ t_fixtures() {
   run_script "" fixtures
   expect_code 0
   expect_out "$K10: jeszcze niedostępne"
+  expect_out "Uruchom ./ofertownia.sh fixtures ponownie, gdy prowadzący powie, że brakujące klony są gotowe."
   expect_no_file "$(clone_dir "$K10" ofertownia-applications)"
   for spec in "$K7:ofertownia-offers:$K7/plan" "$K8:ofertownia-applications:$K8/bulk-stage-change"; do
     key="${spec%%:*}"
@@ -583,6 +584,7 @@ t_fixtures() {
   run_script "" fixtures
   expect_code 0
   expect_out "$K7: ~/ofertownia/klony/$K7/ofertownia-offers już istnieje"
+  expect_no_out "niedostępne"
   expect_file "$(clone_dir "$K10" ofertownia-applications)/.git/ofertownia-klon"
   expect_eq "$(git -C "$(clone_dir "$K10" ofertownia-applications)" symbolic-ref --short HEAD)" "$K10/application-notes" "gałąź $K10"
 }
@@ -926,7 +928,7 @@ t_backup_plan() {
 
   run_script "" zapas "$K3" plan
   expect_code 1
-  expect_out "Zapas jeszcze niedostępny."
+  expect_out "Zapas jeszcze niedostępny. Uruchom ./ofertownia.sh zapas $K3 plan ponownie, gdy prowadzący powie, że jest gotowy."
 }
 
 t_backup_impl() {

@@ -852,6 +852,7 @@ clone_repo_for_key() {
   esac
 }
 
+FIXTURES_PENDING=0
 create_fixture() {
   local key="$1" repo="$2" branch="$3" dest url tmp rc=0
   dest="$OFERTOWNIA_HOME/klony/$key/$repo"
@@ -863,6 +864,7 @@ create_fixture() {
   git ls-remote --exit-code --heads "$url" "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then
     say "$key: jeszcze niedostępne"
+    FIXTURES_PENDING=1
     return 0
   elif [ "$rc" -ne 0 ]; then
     warn "$key: nie udało się połączyć z $url"
@@ -895,6 +897,9 @@ cmd_fixtures() {
     rest="${entry#*:}"
     create_fixture "$key" "ofertownia-${rest%%:*}" "${rest#*:}"
   done
+  if [ "$FIXTURES_PENDING" -eq 1 ]; then
+    say "Uruchom ./ofertownia.sh fixtures ponownie, gdy prowadzący powie, że brakujące klony są gotowe."
+  fi
 }
 
 # Odmowy kończą komendę, zanim cokolwiek się zmieni.
@@ -1170,7 +1175,7 @@ cmd_zapas() {
 
   git -C "$dir" ls-remote --exit-code --heads upstream "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
   if [ "$rc" -eq 2 ]; then
-    say "Zapas jeszcze niedostępny."
+    say "Zapas jeszcze niedostępny. Uruchom ./ofertownia.sh zapas $key $kind ponownie, gdy prowadzący powie, że jest gotowy."
     exit 1
   elif [ "$rc" -ne 0 ]; then
     die "Nie udało się połączyć z upstream w $(display_path "$dir")."
