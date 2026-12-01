@@ -303,20 +303,22 @@ run_jira_seed() {
 
 # ---------------------------------------------------------------- setup
 
-SUMMARY=""
-SETUP_FAILED=0
+STEPS_DONE=0
+STEPS_SKIPPED=0
+STEPS_FAILED=0
+FAILED_LINES=""
 step_done() {
   say "  ✔ $*"
-  SUMMARY="${SUMMARY}  ✔ $*"$'\n'
+  STEPS_DONE=$((STEPS_DONE + 1))
 }
 step_skipped() {
   say "  – $* (pomijam)"
-  SUMMARY="${SUMMARY}  – $*"$'\n'
+  STEPS_SKIPPED=$((STEPS_SKIPPED + 1))
 }
 step_failed() {
   say "  ✘ $*"
-  SUMMARY="${SUMMARY}  ✘ $*"$'\n'
-  SETUP_FAILED=1
+  STEPS_FAILED=$((STEPS_FAILED + 1))
+  FAILED_LINES="${FAILED_LINES}  ✘ $*"$'\n'
 }
 
 setup_repo() {
@@ -532,8 +534,9 @@ cmd_setup() {
 
   say ""
   say "== Podsumowanie"
-  printf '%s' "$SUMMARY"
-  if [ "$SETUP_FAILED" -ne 0 ]; then
+  say "  Zrobione: $STEPS_DONE, pominięte (już gotowe): $STEPS_SKIPPED, nieudane: $STEPS_FAILED."
+  printf '%s' "$FAILED_LINES"
+  if [ "$STEPS_FAILED" -ne 0 ]; then
     say "Nie wszystko się udało. Popraw problemy oznaczone ✘ i uruchom ./ofertownia.sh setup ponownie."
     exit 1
   fi

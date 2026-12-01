@@ -121,6 +121,10 @@ expect_file() { [ -e "$1" ] || [ -L "$1" ] || fail "brak: $1"; }
 expect_no_file() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail "nie powinno istnieć: $1"; }
 
 env_value() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
+# Liczba linii wyniku, które zawierają tekst $1.
+count_out() { printf '%s\n' "$OUT" | awk -v want="$1" 'index($0, want) { n++ } END { print n + 0 }'; }
+# Podsumowanie setup: wszystko po nagłówku „== Podsumowanie”.
+setup_summary() { printf '%s\n' "${OUT#*== Podsumowanie}"; }
 # Bez potoków do grep -q: przy pipefail wczesne wyjście grepa może dać fałszywy błąd.
 PASSWORD_RE='^LOKALNE_HASLO_[A-Za-z0-9]{12}$'
 is_local_password() { [[ $1 =~ $PASSWORD_RE ]]; }
@@ -325,6 +329,12 @@ t_setup_creates_everything() {
   run_script "t" setup --bez-jiry --bez-dockera
   expect_code 0
   expect_out "Następny krok: ./ofertownia.sh check"
+  # Podsumowanie to liczby, a nie drugi raz cały przebieg.
+  expect_out "Zrobione: 44, pominięte (już gotowe): 2, nieudane: 0."
+  expect_eq "$(count_out "utworzono prywatne repozytorium tester/ofertownia-offers")" "1" "linie o utworzeniu repozytorium"
+  case "$(setup_summary)" in
+    *"✔"* | *"–"*) fail "podsumowanie powtarza kroki" ;;
+  esac
   for name in $REPOS; do
     dir="$OFERTOWNIA_HOME/ofertownia-$name"
     expect_file "$dir/.git"
@@ -373,6 +383,8 @@ t_setup_is_idempotent() {
   run_script "t" setup --bez-jiry --bez-dockera
   expect_code 0
   expect_out "pomijam"
+  expect_out "nieudane: 0."
+  expect_eq "$(count_out "tester/ofertownia-offers już istnieje")" "1" "linie o istniejącym repozytorium"
   expect_eq "$(env_value OFERTOWNIA_DATA_DAY "$env_file")" "2026-11-30" "dzień D po ponownym setup"
   rabbit="$(env_value RABBITMQ_PASSWORD "$env_file")"
   is_local_password "$rabbit" || fail "puste hasło nie zostało uzupełnione"
@@ -1092,6 +1104,19 @@ t_setup_with_docker() {
   grep -q "^docker compose pull$" "$FAKE_DOCKER_LOG" || fail "brak compose pull"
   grep -q "^docker compose up -d$" "$FAKE_DOCKER_LOG" || fail "brak compose up"
   expect_out "Panel pracodawcy:     http://localhost:3001"
+
+  # Nieudany krok: w podsumowaniu liczba i sama linia z ✘.
+  set +e
+  OUT="$(printf 't' | FAKE_DOCKER_STATE=exited "$SCRIPT" setup --bez-jiry 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "nieudane: 1."
+  case "$(setup_summary)" in
+    *"✘ kontenery nie są gotowe"*) ;;
+    *) fail "brak nieudanego kroku w podsumowaniu" ;;
+  esac
+  expect_eq "$(count_out "✘ kontenery nie są gotowe")" "2" "linie o nieudanym kroku"
 }
 
 # ---------------------------------------------------------------- uruchomienie
