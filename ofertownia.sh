@@ -543,7 +543,12 @@ cmd_setup() {
 # ---------------------------------------------------------------- check
 
 CHECK_FAILURES=0
+CHECK_WARNINGS=0
 ok() { say "  ✔ $*"; }
+attention() {
+  say "  ⚠ $*"
+  CHECK_WARNINGS=$((CHECK_WARNINGS + 1))
+}
 bad() {
   say "  ✘ $*"
   CHECK_FAILURES=$((CHECK_FAILURES + 1))
@@ -560,13 +565,13 @@ check_repo() {
   private="$(private_url "$name" "$login")"
   url="$(git -C "$dir" remote get-url origin 2>/dev/null || true)"
   same_url "$url" "$private" ||
-    problems="${problems}origin wskazuje na ${url:-(brak)}, powinien na $private"$'\n'
+    problems="${problems}origin wskazuje na ${url:-(brak)}, a powinien wskazywać na $private"$'\n'
   url="$(git -C "$dir" remote get-url upstream 2>/dev/null || true)"
   same_url "$url" "$(upstream_url "$name")" ||
-    problems="${problems}upstream wskazuje na ${url:-(brak)}, powinien na $(upstream_url "$name")"$'\n'
+    problems="${problems}upstream wskazuje na ${url:-(brak)}, a powinien wskazywać na $(upstream_url "$name")"$'\n'
   push="$(git -C "$dir" remote get-url --push upstream 2>/dev/null || true)"
   [ "$push" = "no-push" ] ||
-    problems="${problems}upstream ma adres wysyłania ${push:-(brak)}, powinien no-push"$'\n'
+    problems="${problems}upstream ma adres wysyłania ${push:-(brak)}, a powinien być no-push"$'\n'
   visibility="$(gh repo view "$login/$full" --json isPrivate --jq .isPrivate 2>/dev/null || true)"
   [ "$visibility" = "true" ] ||
     problems="${problems}$login/$full na GitHubie nie istnieje albo nie jest prywatne"$'\n'
@@ -693,8 +698,9 @@ cmd_check() {
   day="$(env_get OFERTOWNIA_DATA_DAY "$PLATFORM_DIR/.env")"
   if [ -z "$day" ]; then
     bad "brak OFERTOWNIA_DATA_DAY w $(display_path "$PLATFORM_DIR")/.env (./ofertownia.sh setup)"
-  elif [[ "$day" < "$DATA_DAY_MINIMUM" ]]; then
-    say "  ⚠ Dzień D: $day. Dane startowe są za stare: ./ofertownia.sh reset-dane"
+  elif [[ "$day" < "$DATA_DAY_MINIMUM" ]] && ! [[ "$(today)" < "$DATA_DAY_MINIMUM" ]]; then
+    # Przed DATA_DAY_MINIMUM dzień D nie może być późniejszy, więc ostrzeżenie ma sens dopiero od tej daty.
+    attention "Dzień D: $day. Dane startowe są za stare: ./ofertownia.sh reset-dane"
   else
     ok "dzień D: $day"
   fi
@@ -702,7 +708,14 @@ cmd_check() {
   say ""
   if [ "$CHECK_FAILURES" -gt 0 ]; then
     say "Do poprawy: $CHECK_FAILURES (oznaczone ✘)."
+    if [ "$CHECK_WARNINGS" -gt 0 ]; then
+      say "Ostrzeżenia: $CHECK_WARNINGS (oznaczone ⚠)."
+    fi
     exit 1
+  fi
+  if [ "$CHECK_WARNINGS" -gt 0 ]; then
+    say "Wszystko działa, ale przeczytaj ostrzeżenia: $CHECK_WARNINGS (oznaczone ⚠)."
+    return 0
   fi
   say "Wszystko gotowe."
 }

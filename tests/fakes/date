@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Atrapa date dla tests/run.sh: z $FAKE_TODAY odpowiada nią na „date +%Y-%m-%d”.
+# Wszystkie inne wywołania przekazuje do prawdziwego programu ($FAKE_REAL_DATE).
+set -euo pipefail
+if [ "$*" = "+%Y-%m-%d" ] && [ -n "${FAKE_TODAY:-}" ]; then
+  printf '%s\n' "$FAKE_TODAY"
+  exit 0
+fi
+exec "$FAKE_REAL_DATE" "$@"

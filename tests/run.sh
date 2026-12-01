@@ -2,7 +2,7 @@
 # Testy ofertownia.sh i skryptów pomocniczych.
 #
 # Wszystko dzieje się w katalogu tymczasowym: lokalne repozytoria (file://) zamiast GitHuba,
-# atrapy gh, docker, dotnet, curl i claude na początku PATH, osobny HOME i TMPDIR, wejście
+# atrapy gh, docker, dotnet, curl, claude i date na początku PATH, osobny HOME i TMPDIR, wejście
 # z /dev/null. Prawdziwy ~/ofertownia, GitHub, Docker, Jira i usługi na localhost nie są używane.
 #
 # Użycie: tests/run.sh
@@ -23,6 +23,8 @@ K10="$PROJECT_KEY-10"
 
 REAL_HOME="$HOME"
 REAL_PYTHON="$(command -v python3)"
+FAKE_REAL_DATE="$(command -v date)"
+export FAKE_REAL_DATE
 SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/ofertownia-testy.XXXXXX")"
 SANDBOX="$(cd "$SANDBOX" && pwd -P)"
 
@@ -57,7 +59,7 @@ export FAKE_CLAUDE_LOG="$SANDBOX/claude.log"
 export PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_NOSYSTEM=1
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR OFERTOWNIA_COMPOSE GIT_DIR GIT_WORK_TREE
-unset ATLASSIAN_SITE ATLASSIAN_EMAIL ATLASSIAN_API_TOKEN FAKE_GH_INVITATIONS FAKE_CURL_UP FAKE_CURL_BODY FAKE_CLAUDE_PLUGINS
+unset ATLASSIAN_SITE ATLASSIAN_EMAIL ATLASSIAN_API_TOKEN FAKE_GH_INVITATIONS FAKE_CURL_UP FAKE_CURL_BODY FAKE_CLAUDE_PLUGINS FAKE_TODAY
 
 case "$OFERTOWNIA_HOME" in
   "$SANDBOX"/*) ;;
@@ -488,7 +490,9 @@ t_check_repositories() {
   printf '%s\n' '{"version": 2, "plugins": {"przyklad@katalog": [{"scope": "user", "version": "1.2.3"}]}}' \
     >"$HOME/.claude/plugins/installed_plugins.json"
   set_env_value OFERTOWNIA_DATA_DAY 2026-11-30 "$env_file"
+  export FAKE_TODAY=2026-12-06
   run_script "" check
+  unset FAKE_TODAY
   expect_code 1
   for name in $REPOS; do
     expect_out "✔ ofertownia-$name"
@@ -498,6 +502,27 @@ t_check_repositories() {
   expect_out "– pominięto: ustaw ATLASSIAN_SITE"
   expect_out "• przyklad@katalog 1.2.3"
   expect_out "Dane startowe są za stare: ./ofertownia.sh reset-dane"
+  expect_out "Ostrzeżenia: 1 (oznaczone ⚠)."
+
+  # Przed 2026-12-06 dzień D nie może być późniejszy, więc ostrzeżenie nic by nie dało.
+  set +e
+  OUT="$(FAKE_TODAY=2026-12-05 FAKE_CURL_UP="localhost:" "$SCRIPT" check 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 0
+  expect_out "✔ dzień D: 2026-11-30"
+  expect_no_out "za stare"
+  expect_out "Wszystko gotowe."
+
+  # Od 2026-12-06 ostrzeżenie jest, a podsumowanie o nim mówi.
+  set +e
+  OUT="$(FAKE_TODAY=2026-12-06 FAKE_CURL_UP="localhost:" "$SCRIPT" check 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 0
+  expect_out "⚠ Dzień D: 2026-11-30. Dane startowe są za stare"
+  expect_no_out "Wszystko gotowe."
+  expect_out "Wszystko działa, ale przeczytaj ostrzeżenia: 1 (oznaczone ⚠)."
 
   set_env_value OFERTOWNIA_DATA_DAY 2026-12-07 "$env_file"
   : >"$FAKE_CURL_LOG"
@@ -514,15 +539,22 @@ t_check_repositories() {
 }
 
 t_check_reports_repository_problems() {
-  local offers="$OFERTOWNIA_HOME/ofertownia-offers"
+  local offers="$OFERTOWNIA_HOME/ofertownia-offers" notifications="$OFERTOWNIA_HOME/ofertownia-notifications"
+  local applications="$OFERTOWNIA_HOME/ofertownia-applications"
   git -C "$offers" remote set-url --push upstream "$OFERTOWNIA_UPSTREAM/ofertownia-offers.git"
+  git -C "$notifications" remote set-url origin "$OFERTOWNIA_UPSTREAM/ofertownia-notifications.git"
+  git -C "$applications" remote set-url upstream "$OFERTOWNIA_UPSTREAM/inne.git"
   touch "$(private_bare web)/fake-public"
   run_script "" check
   git -C "$offers" remote set-url --push upstream no-push
+  git -C "$notifications" remote set-url origin "$OFERTOWNIA_GITHUB/tester/ofertownia-notifications.git"
+  git -C "$applications" remote set-url upstream "$OFERTOWNIA_UPSTREAM/ofertownia-applications.git"
   rm "$(private_bare web)/fake-public"
   expect_code 1
   expect_out "✘ ofertownia-offers"
-  expect_out "powinien no-push"
+  expect_out "upstream ma adres wysyłania $OFERTOWNIA_UPSTREAM/ofertownia-offers.git, a powinien być no-push"
+  expect_out "origin wskazuje na $OFERTOWNIA_UPSTREAM/ofertownia-notifications.git, a powinien wskazywać na $OFERTOWNIA_GITHUB/tester/ofertownia-notifications.git"
+  expect_out "upstream wskazuje na $OFERTOWNIA_UPSTREAM/inne.git, a powinien wskazywać na $OFERTOWNIA_UPSTREAM/ofertownia-applications.git"
   expect_out "✘ ofertownia-web"
   expect_out "nie jest prywatne"
   expect_out "✔ ofertownia-candidates"
