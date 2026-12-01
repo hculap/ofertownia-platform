@@ -953,13 +953,17 @@ t_backup_impl() {
 }
 
 t_aktualizuj() {
-  local work offers_head other="$SANDBOX/inna-kopia"
-  work="$(work_repo offers)"
-  printf 'poprawka\n' >"$work/src/fix.txt"
-  git -C "$work" add -A
-  git -C "$work" commit -q -m "Fix"
-  git -C "$work" push -q "$(upstream_bare offers)" main
+  local work name offers_head candidates_head other="$SANDBOX/inna-kopia"
+  for name in offers candidates; do
+    work="$(work_repo "$name")"
+    printf 'poprawka\n' >"$work/src/fix.txt"
+    git -C "$work" add -A
+    git -C "$work" commit -q -m "Fix"
+    git -C "$work" push -q "$(upstream_bare "$name")" main
+  done
   offers_head="$(git -C "$OFERTOWNIA_HOME/ofertownia-offers" rev-parse HEAD)"
+  git -C "$OFERTOWNIA_HOME/ofertownia-candidates" checkout -q -b moja-praca
+  candidates_head="$(git -C "$OFERTOWNIA_HOME/ofertownia-candidates" rev-parse HEAD)"
   run_script "" aktualizuj
   expect_code 0
   expect_out "ofertownia-offers: zaktualizowano"
@@ -967,6 +971,15 @@ t_aktualizuj() {
   expect_eq "$(git -C "$(private_bare offers)" rev-parse main)" "$(git -C "$(upstream_bare offers)" rev-parse main)" "main kopii offers"
   expect_eq "$(git -C "$OFERTOWNIA_HOME/ofertownia-offers" rev-parse HEAD)" "$offers_head" "HEAD lokalnego offers"
   expect_file "$OFERTOWNIA_HOME/ofertownia-offers/src/praca.txt"
+  # Na main: skrypt podaje, jak pobrać zmiany do lokalnej gałęzi. Na innej gałęzi: że nic się nie zmieniło.
+  expect_out "git merge --ff-only origin/main"
+  expect_out "ofertownia-candidates: zaktualizowano"
+  expect_out "Twoja gałąź moja-praca i pliki w ~/ofertownia/ofertownia-candidates się nie zmieniły."
+  expect_eq "$(git -C "$OFERTOWNIA_HOME/ofertownia-candidates" rev-parse HEAD)" "$candidates_head" "HEAD lokalnego candidates"
+  run_printed_command "git pull"
+  expect_eq "$(git -C "$OFERTOWNIA_HOME/ofertownia-offers" rev-parse HEAD)" "$(git -C "$(upstream_bare offers)" rev-parse main)" "HEAD offers po git pull"
+  expect_file "$OFERTOWNIA_HOME/ofertownia-offers/src/praca.txt"
+  git -C "$OFERTOWNIA_HOME/ofertownia-candidates" checkout -q main
 
   git clone -q "$(private_bare applications)" "$other"
   printf 'własna zmiana\n' >"$other/wlasna.txt"

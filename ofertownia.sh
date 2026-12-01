@@ -801,6 +801,22 @@ cmd_reset_dane() {
 
 # ---------------------------------------------------------------- aktualizuj
 
+# Po wysłaniu zmian do origin: co z lokalnym katalogiem, który skrypt zostawia bez zmian.
+print_local_update_hint() {
+  local dir="$1" branch
+  branch="$(git -C "$dir" symbolic-ref -q --short HEAD || true)"
+  if [ "$branch" = "main" ]; then
+    [ "$(git -C "$dir" rev-parse HEAD)" != "$(git -C "$dir" rev-parse refs/remotes/upstream/main)" ] || return 0
+    say "  Pliki w $(display_path "$dir") się nie zmieniły. Jesteś na main, więc pobierz zmiany:"
+    say "    cd $(quoted_path "$dir") && git pull"
+    say "  (zamiast git pull możesz użyć: git merge --ff-only origin/main)"
+  elif [ -n "$branch" ]; then
+    say "  Twoja gałąź $branch i pliki w $(display_path "$dir") się nie zmieniły."
+  else
+    say "  Pliki w $(display_path "$dir") się nie zmieniły."
+  fi
+}
+
 cmd_aktualizuj() {
   [ $# -eq 0 ] || die "Użycie: ./ofertownia.sh aktualizuj"
   local name dir problems=0
@@ -826,6 +842,7 @@ cmd_aktualizuj() {
       git -C "$dir" merge-base --is-ancestor refs/remotes/origin/main refs/remotes/upstream/main; then
       if git -C "$dir" push -q origin refs/remotes/upstream/main:refs/heads/main; then
         say "ofertownia-$name: zaktualizowano"
+        print_local_update_hint "$dir"
       else
         say "ofertownia-$name: nie udało się wysłać zmian do origin"
         problems=$((problems + 1))
