@@ -514,7 +514,7 @@ def build_views(offers, apps):
         for s in SOURCES:
             k = apps_src[s] * rng.randint(3, 5) + rng.randint(0, 6)
             if k and end > start:
-                form_views += [[oid, ts(t), s, None] for t in spread_views(o["_pub"], min(o["_exp"], -1), k)]
+                form_views += [[oid, ts(t), s, None] for t in spread_views(start, end, k)]
     # 103: kilka wyświetleń po wygaśnięciu, z linku bezpośredniego
     o = offers[103]
     for d in (-9, -7, -4, -2):
