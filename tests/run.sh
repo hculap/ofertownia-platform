@@ -1045,6 +1045,7 @@ t_check_w2() {
   run_script "" check --w2 offers
   expect_code 0
   expect_out "✔ Wynik: testy przeszły"
+  grep -q "^docker info$" "$FAKE_DOCKER_LOG" || fail "nie sprawdzono, czy Docker działa"
   grep -q "^dotnet test --filter Category=Smoke$" "$FAKE_DOTNET_LOG" || fail "dotnet test nie został uruchomiony"
   grep -q "^cwd $TMPDIR/.*/ofertownia-offers$" "$FAKE_DOTNET_LOG" || fail "testy nie działały w katalogu tymczasowym"
   expect_eq "$(ls -A "$TMPDIR")" "" "pliki tymczasowe"
@@ -1056,7 +1057,21 @@ t_check_w2() {
   set -e
   expect_code 1
   expect_out "✘ Wynik: testy nie przeszły"
+  expect_out "main Twojej kopii na GitHubie"
+  expect_out "sprawdź, czy Docker działa: docker info"
   expect_eq "$(ls -A "$TMPDIR")" "" "pliki tymczasowe po błędzie"
+
+  # Bez działającego Dockera testy usług nie ruszą: komunikat zamiast klonowania i testów.
+  : >"$FAKE_DOTNET_LOG"
+  set +e
+  OUT="$(FAKE_DOCKER_INFO_EXIT=1 "$SCRIPT" check --w2 offers 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "Docker nie odpowiada"
+  expect_no_out "Klonuję"
+  [ ! -s "$FAKE_DOTNET_LOG" ] || fail "testy uruchomione bez działającego Dockera"
+  expect_eq "$(ls -A "$TMPDIR")" "" "pliki tymczasowe bez Dockera"
 }
 
 t_rebuild_and_reset_data() {

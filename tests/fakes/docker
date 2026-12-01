@@ -27,5 +27,14 @@ fi
 case "${1:-} ${2:-}" in
   "volume inspect" | "volume rm") exit 0 ;;
 esac
+# docker info: z FAKE_DOCKER_INFO_EXIT różnym od 0 udaje niedziałającego Dockera.
+if [ "${1:-}" = "info" ]; then
+  if [ "${FAKE_DOCKER_INFO_EXIT:-0}" -ne 0 ]; then
+    echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
+    exit "$FAKE_DOCKER_INFO_EXIT"
+  fi
+  echo "Server Version: 99.0 (atrapa)"
+  exit 0
+fi
 echo "atrapa docker: nieobsługiwane wywołanie: $*" >&2
 exit 1

@@ -634,6 +634,9 @@ check_w2() {
     require_tool pnpm "https://pnpm.io/installation"
   else
     require_tool dotnet "https://dotnet.microsoft.com/download"
+    require_tool docker "https://docs.docker.com/get-started/get-docker/"
+    docker info >/dev/null 2>&1 ||
+      die "Testy usługi uruchamiają bazę danych w kontenerze Dockera, a Docker nie odpowiada (docker info kończy się błędem). Uruchom Dockera (na macOS i Windows: Docker Desktop) i spróbuj ponownie."
   fi
   login="$(gh_login)"
   url="$(private_url "$name" "$login")"
@@ -653,6 +656,10 @@ check_w2() {
   say "Czas: $((end - start)) s"
   if [ "$result" -ne 0 ]; then
     say "✘ Wynik: testy nie przeszły (kod $result)"
+    say "Testy sprawdzały main Twojej kopii na GitHubie, a nie pliki w Twoim katalogu. Przyczyna jest w komunikatach testów wyżej."
+    if [ "$name" != "web" ]; then
+      say "Jeśli komunikaty mówią o Dockerze albo kontenerach, sprawdź, czy Docker działa: docker info"
+    fi
     exit 1
   fi
   say "✔ Wynik: testy przeszły"

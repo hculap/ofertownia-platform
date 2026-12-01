@@ -25,7 +25,8 @@ Kod usług jest w osobnych repozytoriach `ofertownia-<usługa>`.
 ## Wymagania
 
 - git, GitHub CLI (`gh`) zalogowany na Twoje prywatne konto, Docker z Compose v2, Python 3, curl.
-- Do `check --w2`: .NET SDK 10 (usługi) albo Node.js z pnpm (`ofertownia-web`).
+- Do `check --w2`: .NET SDK 10 i działający Docker (usługi, bo testy uruchamiają bazę w kontenerze) albo
+  Node.js z pnpm (`ofertownia-web`).
 - macOS, Linux albo Windows z WSL2. Skrypt działa także z bashem 3.2, który jest domyślny na macOS.
 
 ## Szybki start
