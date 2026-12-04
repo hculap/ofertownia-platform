@@ -139,10 +139,8 @@ class TicketFilesTest(unittest.TestCase):
         doc = ticket_doc(1)
         ordered = find_all(doc, "orderedList")
         self.assertEqual(len(ordered), 1)
-        second = ordered[0]["content"][1]
-        self.assertEqual([c["type"] for c in second["content"]], ["paragraph", "bulletList"])
-        self.assertEqual(len(second["content"][1]["content"]), 2)
-        self.assertTrue(plain(second["content"][0]).startswith("Przycisk „Statystyki”"))
+        self.assertEqual(len(ordered[0]["content"]), 2)
+        self.assertTrue(plain(ordered[0]["content"][1]["content"][0]).startswith("Przycisk „Statystyki”"))
 
         tile_rule = next(item for item in find_all(doc, "listItem")
                          if plain(item["content"][0]).startswith("Kafel pokazuje"))
@@ -152,16 +150,13 @@ class TicketFilesTest(unittest.TestCase):
         self.assertTrue(plain(nested["content"][2]).startswith("ogłoszenie archiwalne"))
 
     def test_ordered_list_right_after_paragraph_line(self):
-        for number, first_item in ((5, "Podsumowanie dla kafli"), (6, "Na kaflu ogłoszenia")):
-            with self.subTest(ticket=key(number)):
-                doc = ticket_doc(number)
-                blocks = doc["content"]
-                index = next(i for i, b in enumerate(blocks) if b["type"] == "orderedList")
-                self.assertEqual(blocks[index - 1]["type"], "paragraph")
-                self.assertTrue(plain(blocks[index - 1]).endswith(":"))
-                self.assertEqual(blocks[index]["attrs"], {"order": 1})
-                self.assertEqual(len(blocks[index]["content"]), 2)
-                self.assertTrue(plain(blocks[index]["content"][0]).startswith(first_item))
+        blocks = ticket_doc(5)["content"]
+        index = next(i for i, b in enumerate(blocks) if b["type"] == "orderedList")
+        self.assertEqual(blocks[index - 1]["type"], "paragraph")
+        self.assertTrue(plain(blocks[index - 1]).endswith(":"))
+        self.assertEqual(blocks[index]["attrs"], {"order": 1})
+        self.assertEqual(len(blocks[index]["content"]), 2)
+        self.assertTrue(plain(blocks[index]["content"][0]).startswith("Podsumowanie dla kafli"))
 
     def test_code_block_in_bug_report_keeps_three_plain_lines(self):
         blocks = find_all(ticket_doc(9), "codeBlock")
@@ -227,6 +222,13 @@ class BlockTest(unittest.TestCase):
         doc = jira_seed.markdown_to_adf("3. trzy\n4. cztery\n- inna lista")
         self.assertEqual([b["type"] for b in doc["content"]], ["orderedList", "bulletList"])
         self.assertEqual(doc["content"][0]["attrs"], {"order": 3})
+
+    def test_bullet_list_nested_in_ordered_item(self):
+        doc = jira_seed.markdown_to_adf("1. Pierwszy.\n2. Drugi:\n   - a;\n   - b.\n")
+        second = doc["content"][0]["content"][1]
+        self.assertEqual([c["type"] for c in second["content"]], ["paragraph", "bulletList"])
+        self.assertEqual(len(second["content"][1]["content"]), 2)
+        self.assertEqual(adf_problems(doc), [])
 
     def test_heading_ends_list(self):
         doc = jira_seed.markdown_to_adf("- a\n### Dalej\ntekst")
