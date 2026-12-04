@@ -25,14 +25,14 @@ Dwa endpointy tylko do odczytu, zgodne z kontraktem statystyk w `contracts/provi
 
 - Odpowiedzi mają dokładnie kształt z kontraktu: nazwy pól, typy, kody błędów.
 - Statystyki ogłoszenia innej firmy albo nieistniejącego: 404, tak samo jak lista aplikacji.
-- Ogłoszenie firmy bez aplikacji: 200 i zera, nie 404.
+- Ogłoszenie firmy bez aplikacji: 200, a aplikacje, osoby i do przejrzenia równe 0, nie 404. Wyświetlenia formularza liczą się osobno i mogą być większe od 0.
 - Podsumowanie nie zawiera ogłoszeń innych firm. Ogłoszenie bez aplikacji może w nim nie występować (panel traktuje brak jako zero).
 - Testy API obejmują: dwie aplikacje tej samej osoby, aplikację odrzuconą bez otwarcia, ogłoszenie innej firmy, ogłoszenie bez aplikacji.
 
 ### Uwagi techniczne
 
 - Nowe tabele nie są potrzebne. Indeks tylko wtedy, gdy plan pokaże, że jest potrzebny.
-- Wyświetlenia samego ogłoszenia są w usłudze ogłoszeń. Panel pobiera je sam (OFT-6), ta usługa ich nie dotyka.
+- Wyświetlenia samego ogłoszenia są w usłudze ogłoszeń. Pobierze je panel statystyk (osobne zadanie), ta usługa ich nie dotyka.
 - Właściciela ogłoszenia sprawdzamy tak samo jak w liście aplikacji.
 
 ### Poza zakresem
