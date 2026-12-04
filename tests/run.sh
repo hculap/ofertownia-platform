@@ -420,6 +420,27 @@ t_setup_from_manual_platform_clone() {
   expect_eq "$(git -C "$home/ofertownia-platform" remote get-url origin)" "$OFERTOWNIA_GITHUB/drugi/ofertownia-platform.git" "origin"
 }
 
+t_setup_with_copy_suffix() {
+  local home="$SANDBOX/dom-z-sufiksem" name
+  set +e
+  OUT="$(printf 't' | OFERTOWNIA_HOME="$home" FAKE_GH_LOGIN=wlasciciel OFERTOWNIA_KOPIA_SUFIKS=-proba "$SCRIPT" setup --bez-jiry --bez-dockera 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 0
+  expect_out "utworzono prywatne repozytorium wlasciciel/ofertownia-offers-proba"
+  for name in $REPOS; do
+    expect_file "$home/ofertownia-$name/.git"
+    expect_eq "$(git -C "$home/ofertownia-$name" remote get-url origin)" "$OFERTOWNIA_GITHUB/wlasciciel/ofertownia-$name-proba.git" "origin $name"
+    expect_eq "$(git -C "$home/ofertownia-$name" config --get fake-gh.default)" "wlasciciel/ofertownia-$name-proba" "gh set-default $name"
+  done
+  set +e
+  OUT="$(OFERTOWNIA_HOME="$home" OFERTOWNIA_KOPIA_SUFIKS='-zła nazwa' "$SCRIPT" help 2>&1)"
+  CODE=$?
+  set -e
+  expect_code 1
+  expect_out "OFERTOWNIA_KOPIA_SUFIKS może zawierać tylko"
+}
+
 # make_broken_python <katalog> <wszystko|hasla>: python3, który kończy się błędem jak na macOS
 # bez narzędzi Xcode. „hasla”: błąd tylko przy generowaniu haseł, reszta idzie do prawdziwego python3.
 make_broken_python() {
@@ -1198,6 +1219,7 @@ run_case "aktualizuj: przewija kopie, zgłasza rozjazd" t_aktualizuj
 run_case "check --w2: testy w katalogu tymczasowym" t_check_w2
 run_case "rebuild i reset-dane (atrapa docker)" t_rebuild_and_reset_data
 run_case "setup z kontenerami (atrapa docker)" t_setup_with_docker
+run_case "setup z sufiksem nazw kopii (próba na koncie źródłowym)" t_setup_with_copy_suffix
 
 echo
 echo "Wynik: $PASSED PASS, $FAILED FAIL"

@@ -20,6 +20,15 @@ OFERTOWNIA_UPSTREAM="${OFERTOWNIA_UPSTREAM:-https://github.com/hculap}"
 OFERTOWNIA_GITHUB="${OFERTOWNIA_GITHUB:-https://github.com}"
 OFERTOWNIA_COMPOSE="${OFERTOWNIA_COMPOSE:-docker compose}"
 OFERTOWNIA_WAIT_SECONDS="${OFERTOWNIA_WAIT_SECONDS:-180}"
+# Tylko do prób na koncie, na którym są już repozytoria źródłowe: prywatne kopie dostają nazwę
+# ofertownia-<repozytorium><sufiks>, np. OFERTOWNIA_KOPIA_SUFIKS=-proba. Katalogi lokalne bez zmian.
+OFERTOWNIA_KOPIA_SUFIKS="${OFERTOWNIA_KOPIA_SUFIKS:-}"
+case "$OFERTOWNIA_KOPIA_SUFIKS" in
+  *[!A-Za-z0-9._-]*)
+    printf '%s\n' "OFERTOWNIA_KOPIA_SUFIKS może zawierać tylko litery, cyfry, kropkę, podkreślenie i minus." >&2
+    exit 1
+    ;;
+esac
 
 case "$OFERTOWNIA_HOME" in
   /*) ;;
@@ -170,7 +179,8 @@ gh_login() {
 
 repo_dir() { printf '%s/ofertownia-%s\n' "$OFERTOWNIA_HOME" "$1"; }
 upstream_url() { printf '%s/ofertownia-%s.git\n' "$OFERTOWNIA_UPSTREAM" "$1"; }
-private_url() { printf '%s/%s/ofertownia-%s.git\n' "$OFERTOWNIA_GITHUB" "$2" "$1"; }
+private_name() { printf 'ofertownia-%s%s\n' "$1" "$OFERTOWNIA_KOPIA_SUFIKS"; }
+private_url() { printf '%s/%s/%s.git\n' "$OFERTOWNIA_GITHUB" "$2" "$(private_name "$1")"; }
 
 # Adresy porównujemy bez końcowego .git i bez wielkości liter.
 url_key() {
@@ -325,7 +335,7 @@ setup_repo() {
   local name="$1" login="$2" full dir private_repo private_git upstream_git is_private origin_url tracking current
   full="ofertownia-$name"
   dir="$(repo_dir "$name")"
-  private_repo="$login/$full"
+  private_repo="$login/$(private_name "$name")"
   private_git="$(private_url "$name" "$login")"
   upstream_git="$(upstream_url "$name")"
   say "-- $full"
@@ -558,8 +568,9 @@ bad() {
 }
 
 check_repo() {
-  local name="$1" login="$2" full dir problems="" private url push visibility current
+  local name="$1" login="$2" full dir problems="" private url push visibility current copy
   full="ofertownia-$name"
+  copy="$login/$(private_name "$name")"
   dir="$(repo_dir "$name")"
   if [ ! -d "$dir/.git" ]; then
     bad "$full: nie ma klonu w $(display_path "$dir")"
@@ -575,12 +586,12 @@ check_repo() {
   push="$(git -C "$dir" remote get-url --push upstream 2>/dev/null || true)"
   [ "$push" = "no-push" ] ||
     problems="${problems}upstream ma adres wysyłania ${push:-(brak)}, a powinien być no-push"$'\n'
-  visibility="$(gh repo view "$login/$full" --json isPrivate --jq .isPrivate 2>/dev/null || true)"
+  visibility="$(gh repo view "$copy" --json isPrivate --jq .isPrivate 2>/dev/null || true)"
   [ "$visibility" = "true" ] ||
-    problems="${problems}$login/$full na GitHubie nie istnieje albo nie jest prywatne"$'\n'
+    problems="${problems}$copy na GitHubie nie istnieje albo nie jest prywatne"$'\n'
   current="$(cd "$dir" && gh repo set-default --view 2>/dev/null || true)"
-  [ "$(lower "$current")" = "$(lower "$login/$full")" ] ||
-    problems="${problems}gh repo set-default: ${current:-(brak)}, powinno być $login/$full"$'\n'
+  [ "$(lower "$current")" = "$(lower "$copy")" ] ||
+    problems="${problems}gh repo set-default: ${current:-(brak)}, powinno być $copy"$'\n'
   if [ -z "$problems" ]; then
     ok "$full"
   else
@@ -744,28 +755,28 @@ for invitation in json.load(sys.stdin):
 
 cmd_para() {
   [ $# -eq 2 ] || die "Użycie: ./ofertownia.sh para <login partnera> <repozytorium> ($PAIR_REPOS)"
-  local partner="$1" name me full invitations invitation_id
+  local partner="$1" name me copy invitations invitation_id
   name="$(repo_name_from_arg "$2" "$PAIR_REPOS")" || die "Nieznane repozytorium: $2 (dozwolone: $PAIR_REPOS)"
   case "$partner" in
     '' | *[!A-Za-z0-9-]*) die "Nieprawidłowy login GitHub: $partner" ;;
   esac
   me="$(gh_login)"
   [ "$(lower "$partner")" != "$(lower "$me")" ] || die "Podaj login partnera, nie swój."
-  full="ofertownia-$name"
+  copy="$(private_name "$name")"
 
-  gh api -X PUT "repos/$me/$full/collaborators/$partner" -f permission=push >/dev/null
-  say "✔ Zaproszono $partner do $me/$full (prawo zapisu)."
+  gh api -X PUT "repos/$me/$copy/collaborators/$partner" -f permission=push >/dev/null
+  say "✔ Zaproszono $partner do $me/$copy (prawo zapisu)."
 
   invitations="$(gh api 'user/repository_invitations?per_page=100')" ||
     die "Nie udało się pobrać Twoich zaproszeń z GitHuba."
-  invitation_id="$(printf '%s' "$invitations" | python3 -c "$PY_FIND_INVITATION" "$partner/$full")"
+  invitation_id="$(printf '%s' "$invitations" | python3 -c "$PY_FIND_INVITATION" "$partner/$copy")"
   if [ -z "$invitation_id" ]; then
     # shellcheck disable=SC1111  # polski cudzysłów w komunikacie
     say "Partner jeszcze nie zaprosił Ciebie. Uruchom tę komendę jeszcze raz, gdy wykona u siebie „para”."
     return 0
   fi
   gh api -X PATCH "user/repository_invitations/$invitation_id" >/dev/null
-  say "✔ Przyjęto zaproszenie do $partner/$full."
+  say "✔ Przyjęto zaproszenie do $partner/$copy."
 }
 
 # ---------------------------------------------------------------- rebuild, reset-dane
@@ -1290,7 +1301,7 @@ cmd_jira_w3() {
     tmp="$dest.tworzenie.$$"
     remove_on_exit "$tmp"
     git clone -q --branch main "$(private_url candidates "$login")" "$tmp"
-    (cd "$tmp" && gh repo set-default "$login/ofertownia-candidates" >/dev/null)
+    (cd "$tmp" && gh repo set-default "$login/$(private_name candidates)" >/dev/null)
     write_service_env candidates "$tmp" || true
     printf 'key=OFT-9\nrepo=ofertownia-candidates\n' >"$tmp/.git/$CLONE_INFO_FILE"
     mv "$tmp" "$dest"
